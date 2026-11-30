@@ -398,7 +398,7 @@ class Horde_Imap_Client_Ids implements Countable, Iterator, Serializable
             return $ids->ids;
         } elseif (is_array($ids)) {
             return $ids;
-        } elseif (is_string($ids) || is_integer($ids)) {
+        } elseif (is_string($ids) || is_int($ids)) {
             return is_numeric($ids)
                 ? [$ids]
                 : $this->_fromSequenceString($ids);

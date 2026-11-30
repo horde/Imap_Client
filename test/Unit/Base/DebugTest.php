@@ -94,7 +94,6 @@ class DebugTest extends TestCase
         $debug->client('first');
 
         $ref = new ReflectionProperty($debug, '_time');
-        $ref->setAccessible(true);
         $ref->setValue($debug, microtime(true) - 6);
 
         $debug->client('second');
