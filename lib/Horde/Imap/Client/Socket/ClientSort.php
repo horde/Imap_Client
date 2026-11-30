@@ -372,7 +372,7 @@ class Horde_Imap_Client_Socket_ClientSort
     protected function _sortString(&$sorted)
     {
         if (empty($this->_collator)) {
-            asort($sorted, SORT_LOCALE_STRING);
+            Horde\Util\Collation::asort($sorted);
         } else {
             $this->_collator->asort($sorted, Collator::SORT_STRING);
         }
