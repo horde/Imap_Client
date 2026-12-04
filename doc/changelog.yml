@@ -1,4 +1,14 @@
 ---
+3.3.4:
+  api: 3.3.4
+  state:
+    release: stable
+    api: stable
+  date: 2026-12-04
+  license:
+    identifier: LGPL-2.1-only
+    uri: https://spdx.org/licenses/LGPL-2.1-only.html
+  notes: 'security: Add CR/LF/NUL Protection independent of validate()'
 3.3.3:
   api: 3.3.3
   state:
