@@ -40,9 +40,11 @@ class Horde_Imap_Client_Data_Format_Mailbox_Utf8 extends Horde_Imap_Client_Data_
          * characters, to comply with RFC 5198 [2] (Net-Unicode Definition):
          * "MUST NOT contain control characters (U+0000-U+001F and
          * U+0080-U+009F), a delete character (U+007F), a line separator
-         * (U+2028), or a paragraph separator (U+2029)." */
-        if ($this->quoted()
-            && preg_match('/[\x00-\x1f\x7f\x80-\x9f\x{2028}\x{2029}]/u', strval($this))) {
+         * (U+2028), or a paragraph separator (U+2029)."
+         * Check for control characters regardless of quoted() state.
+         * When the name contains CR or LF the scanner marks it as a literal
+         */
+        if (preg_match('/[\x00-\x1f\x7f\x80-\x9f\x{2028}\x{2029}]/u', strval($this))) {
             throw new Horde_Imap_Client_Data_Format_Exception(
                 'Invalid character found in mailbox data.'
             );
