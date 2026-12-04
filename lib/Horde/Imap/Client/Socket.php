@@ -4399,8 +4399,11 @@ class Horde_Imap_Client_Socket extends Horde_Imap_Client_Base
                 $c = $this->_capability();
 
                 /* RFC 6855: If UTF8 extension is available, quote short
-                 * strings instead of sending as literal. */
-                if ($c->isEnabled('UTF8=ACCEPT') && ($val->length() < 100)) {
+                 * strings instead of sending as literal. It must not contain NUL, CR or LF
+                 * RFC 9051 §4.3 forbids them even on UTF8=ACCEPT.
+                 * Sending those bytes quoted breaks the IMAP command stream. */
+                if ($c->isEnabled('UTF8=ACCEPT') && ($val->length() < 100) &&
+                    (strpbrk(strval($val), "\x00\r\n") === false)) {
                     $val->forceQuoted();
                     $this->_connection->write($val->escape());
                 } else {
