@@ -58,6 +58,19 @@ class Horde_Imap_Client_Data_Format_List extends Horde_Imap_Client_Data_Format i
         } elseif (is_object($data)) {
             $this->_data[] = $data;
         } elseif (!is_null($data)) {
+            /* A bare string is emitted as an atom verbatim. CR, LF and NUL
+             * are never legal in an atom and would split the IMAP command
+             * stream, so reject them here as a defense-in-depth chokepoint
+             * (covers attacker-controlled flag/keyword names reaching STORE,
+             * APPEND and SEARCH). Other non-atom characters (space,
+             * backslash, brackets) are intentionally left alone: command
+             * names, system flags like \Deleted and FETCH items legitimately
+             * contain them. */
+            if (strpbrk((string) $data, "\r\n\0") !== false) {
+                throw new Horde_Imap_Client_Data_Format_Exception(
+                    'Illegal CR, LF, or NUL character in IMAP atom.'
+                );
+            }
             $this->_data[] = new Horde_Imap_Client_Data_Format_Atom($data);
         }
 

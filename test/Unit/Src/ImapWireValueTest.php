@@ -24,6 +24,7 @@ use Horde\Imap\Client\ImapWireNumber;
 use Horde\Imap\Client\ImapWireString;
 use Horde\Imap\Client\ImapUtf8MailboxNameCodec;
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 #[CoversClass(ImapWireAtom::class)]
@@ -55,6 +56,34 @@ class ImapWireValueTest extends TestCase
     public function testAtomEscapeAllowsLeadingBackslashForFlags(): void
     {
         self::assertSame('\\Seen', (new ImapWireAtom('\\Seen'))->escape());
+    }
+
+    #[DataProvider('injectionBytes')]
+    public function testAtomConstructorRejectsControlBytes(string $data): void
+    {
+        $this->expectException(WireEncodingException::class);
+
+        new ImapWireAtom($data);
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     */
+    public static function injectionBytes(): iterable
+    {
+        yield 'crlf' => ["X\r\nW1 CREATE PWN"];
+        yield 'bare cr' => ["X\rY"];
+        yield 'bare lf' => ["X\nY"];
+        yield 'nul' => ["a\0b"];
+    }
+
+    public function testAtomConstructorAllowsLegitimateAtoms(): void
+    {
+        // A control-byte guard in the constructor must not reject the
+        // atom-specials that flags, command words and FETCH items rely on.
+        self::assertSame('\\Deleted', (new ImapWireAtom('\\Deleted'))->escape());
+        self::assertSame('UID SEARCH', (new ImapWireAtom('UID SEARCH'))->escape());
+        self::assertSame('BODY[HEADER]', (new ImapWireAtom('BODY[HEADER]'))->escape());
     }
 
     public function testNumberEscapesAsDecimal(): void

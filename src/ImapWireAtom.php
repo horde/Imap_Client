@@ -20,12 +20,13 @@ use Horde\Imap\Client\Exception\WireEncodingException;
  * An IMAP atom (RFC 3501 §4.1): A bare, unquoted token such as a command
  * name or a flag.
  *
- * Flags are the reason `escape()` does not reject atom-special
+ * Flags are the reason `escape()` does not reject atom special
  * characters outright: A system flag (`\Seen`, `\Deleted`, ...) or a
- * flag-extension (`"\" atom`, RFC 3501 §9) legitimately starts with a
- * backslash, even though a backslash is technically an atom-special.
- * Call `validate()` explicitly wherever a value must be a strict,
- * plain atom (for example, a user-supplied keyword).
+ * flag extension (`"\" atom`, RFC 3501 §9) legitimately starts with a
+ * backslash.
+ * Call `validate()` explicitly for a user-supplied keyword.
+ *
+ * CR, LF and NUL are rejected in the constructor because they are never legitimate.
  *
  * @author    Ralf Lang <ralf.lang@ralf-lang.de>
  * @copyright 2026 Horde LLC
@@ -37,7 +38,18 @@ final class ImapWireAtom implements ImapWireEncodable
 
     public function __construct(
         private readonly string $data,
-    ) {}
+    ) {
+        /* CR, LF and NUL are never legal in an atom (RFC 3501 §9:
+         * ATOM-CHAR excludes CTL).
+         *
+         * For any user supplied data still call validate() later as it is stricter.
+         */
+        if (strpbrk($data, "\r\n\0") !== false) {
+            throw new WireEncodingException(
+                'Illegal CR, LF or NUL character in IMAP atom.',
+            );
+        }
+    }
 
     public function isLiteral(): bool
     {
