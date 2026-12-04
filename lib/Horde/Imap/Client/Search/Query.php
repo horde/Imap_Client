@@ -520,6 +520,8 @@ class Horde_Imap_Client_Search_Query implements Serializable
     public function flag($name, $set = true, array $opts = array())
     {
         $name = Horde_String::upper(ltrim($name, '\\'));
+        $atom = new Horde_Imap_Client_Data_Format_Atom($name);
+        $atom->verify();
         if (!isset($this->_search['flag'])) {
             $this->_search['flag'] = array();
         }
