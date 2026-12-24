@@ -19,6 +19,7 @@ use Horde_Imap_Client_Ids;
 use Horde_Imap_Client_Interaction_Pipeline;
 use Horde_Imap_Client_Interaction_Server;
 use Horde_Imap_Client_Socket;
+use Horde_Imap_Client_Socket_Connection_Socket;
 use Horde_Imap_Client_Tokenize;
 
 /**
@@ -44,6 +45,11 @@ class Socket extends Horde_Imap_Client_Socket
             return $cmd;
         }
         return parent::_sendCmd($cmd);
+    }
+
+    public function setConnection(Horde_Imap_Client_Socket_Connection_Socket $connection): void
+    {
+        $this->_connection = $connection;
     }
 
     public function getThreadSort($data)

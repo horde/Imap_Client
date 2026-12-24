@@ -166,6 +166,15 @@ abstract class Horde_Imap_Client_Base implements Serializable, SplObserver
     protected $_temp = [];
 
     /**
+     * The clients that haven't been freed yet, as keys, to log them out at
+     * the end of the process. Null until the first client registers the
+     * shutdown function.
+     *
+     * @var WeakMap|null
+     */
+    private static $_clients;
+
+    /**
      * Constructor.
      *
      * @param array $params   Configuration parameters:
@@ -305,7 +314,7 @@ abstract class Horde_Imap_Client_Base implements Serializable, SplObserver
      */
     protected function _initOb()
     {
-        register_shutdown_function([$this, 'shutdown']);
+        $this->_logoutAtShutdown();
 
         $this->_alerts = new Horde_Imap_Client_Base_Alerts();
         // @todo: Remove (BC)
@@ -335,8 +344,37 @@ abstract class Horde_Imap_Client_Base implements Serializable, SplObserver
     {
         try {
             $this->logout();
-        } catch (Horde_Imap_Client_Exception $e) {
+        } catch (Throwable $e) {
+            /* The other clients must still be logged out, and the garbage
+             * collector can call this in the middle of unrelated code. */
         }
+    }
+
+    /**
+     * Makes sure that the client is logged out at the end of the process,
+     * also after a fatal error, which skips destructors.
+     */
+    private function _logoutAtShutdown()
+    {
+        if (!isset(self::$_clients)) {
+            self::$_clients = new WeakMap();
+            register_shutdown_function(static function () {
+                foreach (self::$_clients as $client => $unused) {
+                    $client->shutdown();
+                }
+            });
+        }
+
+        self::$_clients[$this] = true;
+    }
+
+    /**
+     * Logs the client out when it is freed. Subclasses that define a
+     * destructor must call this one.
+     */
+    public function __destruct()
+    {
+        $this->shutdown();
     }
 
     /**
@@ -344,6 +382,9 @@ abstract class Horde_Imap_Client_Base implements Serializable, SplObserver
      */
     public function __clone()
     {
+        /* The destructor still runs on this failed clone. It must not log out
+         * the connection, which belongs to the original. */
+        $this->_isAuthenticated = false;
         throw new LogicException('Object cannot be cloned.');
     }
 
