@@ -3270,6 +3270,15 @@ class Horde_Imap_Client_Socket extends Horde_Imap_Client_Base
                     break;
 
                 default:
+                    /* Ignore a section without its closing bracket. In a
+                     * HEADER.FIELDS response, the bracket comes after the
+                     * list of fields. */
+                    if (preg_match('/^(?:BODY|BINARY(?:\.SIZE)?)\[[^]]*$/', $tag)
+                        && (strpos($tag, 'HEADER.FIELDS') === false)) {
+                        $data->next();
+                        break;
+                    }
+
                     // Catch BODY[*]<#> responses
                     if (strpos($tag, 'BODY[') === 0) {
                         // Remove the beginning 'BODY['

@@ -21,6 +21,7 @@ use Horde\Imap\Client\ImapResponse;
 use Horde\Imap\Client\ImapResponseParser;
 use Horde\Imap\Client\ImapTokenizer;
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 #[CoversClass(ImapFetchParser::class)]
@@ -458,17 +459,47 @@ class ImapFetchParserTest extends TestCase
         self::assertSame('partial', (string) $result->getBodyPart('1'));
     }
 
-    public function testHeaderFieldsMapBackToCallerLabel(): void
+    #[DataProvider('sectionWithoutClosingBracketProvider')]
+    public function testSectionWithoutClosingBracketIsIgnored(string $item): void
+    {
+        $result = $this->parse('* 1 FETCH (' . $item . ' BODY[2] "WORLD" UID 5)');
+
+        self::assertSame('', (string) $result->getFullMsg());
+        self::assertSame('', (string) $result->getBodyPart('1'));
+        self::assertNull($result->getBodyPartSize('1'));
+        self::assertSame('WORLD', (string) $result->getBodyPart('2'));
+        self::assertSame(5, $result->getUid());
+    }
+
+    public static function sectionWithoutClosingBracketProvider(): array
+    {
+        return [
+            ['BODY[1 "HELLO"'],
+            ['BINARY[1 "HELLO"'],
+            ['BINARY.SIZE[1 5'],
+        ];
+    }
+
+    #[DataProvider('headerFieldsNameProvider')]
+    public function testHeaderFieldsMapBackToCallerLabel(string $name): void
     {
         $query = (new ImapFetchQuery())->headers('std', ['From', 'To']);
         $headerText = "From: a@b\r\nTo: c@d\r\n";
-        $line = '* 1 FETCH (BODY[HEADER.FIELDS (FROM TO)] {'
+        $line = '* 1 FETCH (' . $name . ' {'
             . strlen($headerText) . "}\r\n" . $headerText . ')';
         $result = $this->parse($line, $query);
 
         $headers = $result->getHeaders('std');
         self::assertSame('a@b', $headers->get('From')->value());
         self::assertSame('c@d', $headers->get('To')->value());
+    }
+
+    public static function headerFieldsNameProvider(): array
+    {
+        return [
+            ['BODY[HEADER.FIELDS (FROM TO)]'],
+            ['body[header.fields (From To)]'],
+        ];
     }
 
     public function testRfc822AliasesResolveToBodyEquivalents(): void
