@@ -68,6 +68,13 @@ class Horde_Imap_Client_Auth_DigestMD5
     protected $_response;
 
     /**
+     * Value that the server has to send to confirm the login.
+     *
+     * @var string
+     */
+    protected $_rspauth;
+
+    /**
      * Generate the Digest-MD5 response.
      *
      * @param string $id         Authentication id (username).
@@ -87,7 +94,11 @@ class Horde_Imap_Client_Auth_DigestMD5
         /* Get response value. */
         $A1 = sprintf('%s:%s:%s', pack('H32', hash('md5', sprintf('%s:%s:%s', $id, $challenge['realm'], $pass))), $challenge['nonce'], $cnonce);
         $A2 = 'AUTHENTICATE:' . $digest_uri;
-        $response_value = hash('md5', sprintf('%s:%s:00000001:%s:auth:%s', hash('md5', $A1), $challenge['nonce'], $cnonce, hash('md5', $A2)));
+        $prefix = sprintf('%s:%s:00000001:%s:auth:', hash('md5', $A1), $challenge['nonce'], $cnonce);
+        $response_value = hash('md5', $prefix . hash('md5', $A2));
+
+        /* The value of the server is the same without the method in $A2. */
+        $this->_rspauth = hash('md5', $prefix . hash('md5', ':' . $digest_uri));
 
         $this->_response = [
             'cnonce' => '"' . $cnonce . '"',
@@ -128,6 +139,18 @@ class Horde_Imap_Client_Auth_DigestMD5
     {
         return $this->_response[$name]
             ?? null;
+    }
+
+    /**
+     * Process the final server message response.
+     *
+     * @param string $msg  Final server response.
+     *
+     * @return boolean  False if the server didn't confirm the login.
+     */
+    public function parseServerFinalMessage($msg)
+    {
+        return (strpos($msg, 'rspauth=' . $this->_rspauth) !== false);
     }
 
     /**

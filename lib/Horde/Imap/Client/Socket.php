@@ -522,8 +522,13 @@ class Horde_Imap_Client_Socket extends Horde_Imap_Client_Base
                 $login_err = $data['loginerr'] ?? $login_err ?? $denied;
                 $resp = false;
             } catch (Horde_Imap_Client_Exception $e) {
-                /* Don't send credentials to this server again. */
-                if ($e->getCode() == Horde_Imap_Client_Exception::LOGIN_SERVER_VERIFICATION_FAILED) {
+                /* The server failed the check, or it reported success before the
+                 * login was complete. Don't send credentials to it again. */
+                if (in_array($e->getCode(), [
+                    Horde_Imap_Client_Exception::LOGIN_SERVER_VERIFICATION_FAILED,
+                    Horde_Imap_Client_Exception::SERVER_READERROR,
+                ])) {
+                    $this->logout();
                     throw $e;
                 }
                 /* Other mechanisms need a connection. */
@@ -718,22 +723,21 @@ class Horde_Imap_Client_Socket extends Horde_Imap_Client_Base
 
                 $cmd = $this->_command('AUTHENTICATE')->add([
                     $method,
-                    new Horde_Imap_Client_Interaction_Command_Continuation(function ($ob) use ($args) {
-                        return new Horde_Imap_Client_Data_Format_List(
-                            base64_encode(new Horde_Imap_Client_Auth_DigestMD5(
-                                $args[0],
-                                $args[1],
-                                base64_decode($ob->token->current()),
-                                $args[2],
-                                'imap'
-                            ))
+                    new Horde_Imap_Client_Interaction_Command_Continuation(function ($ob) use ($args, &$digest) {
+                        $digest = new Horde_Imap_Client_Auth_DigestMD5(
+                            $args[0],
+                            $args[1],
+                            base64_decode($ob->token->current()),
+                            $args[2],
+                            'imap'
                         );
+                        return new Horde_Imap_Client_Data_Format_List(base64_encode($digest));
                     }),
-                    new Horde_Imap_Client_Interaction_Command_Continuation(function ($ob) {
-                        if (strpos(base64_decode($ob->token->current()), 'rspauth=') === false) {
+                    new Horde_Imap_Client_Interaction_Command_Continuation(function ($ob) use (&$digest) {
+                        if (!$digest->parseServerFinalMessage(base64_decode($ob->token->current()))) {
                             throw new Horde_Imap_Client_Exception(
-                                Horde_Imap_Client_Translation::r("Unexpected response from server when authenticating."),
-                                Horde_Imap_Client_Exception::SERVER_CONNECT
+                                Horde_Imap_Client_Translation::r("Server failed verification check."),
+                                Horde_Imap_Client_Exception::LOGIN_SERVER_VERIFICATION_FAILED
                             );
                         }
 

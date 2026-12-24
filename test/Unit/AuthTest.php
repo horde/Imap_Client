@@ -46,6 +46,8 @@ class AuthTest extends TestCase
             $c['expected'],
             $ob->response
         );
+        $this->assertTrue($ob->parseServerFinalMessage($c['final']));
+        $this->assertFalse($ob->parseServerFinalMessage('rspauth=' . $c['expected']));
     }
 
     public static function digestMd5Provider()
@@ -61,6 +63,7 @@ class AuthTest extends TestCase
                     'service' => 'imap',
                     'cnonce' => 'OA6MHXh6VqTrRk',
                     'expected' => 'd388dad90d4bbd760a152321f2143af7',
+                    'final' => 'rspauth=ea40f60335c427b5527b84dbabcdfffd',
                 ],
             ],
         ];
