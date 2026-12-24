@@ -18,6 +18,7 @@ use Horde\Imap\Client\Exception\Pop3ProtocolException;
 use Horde\Imap\Client\Pop3Connection;
 use Horde\Imap\Client\Pop3ResponseKind;
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 #[CoversClass(Pop3Connection::class)]
@@ -31,6 +32,30 @@ class Pop3ConnectionTest extends TestCase
         $connection->sendLine('NOOP');
 
         self::assertSame(['NOOP'], $socket->written);
+    }
+
+    #[DataProvider('lineBreakProvider')]
+    public function testSendLineRejectsLineBreaks(string $command): void
+    {
+        $socket = new InMemoryPop3Socket();
+        $connection = new Pop3Connection($socket);
+
+        try {
+            $connection->sendLine($command);
+            self::fail('sendLine() must reject the command.');
+        } catch (Pop3ProtocolException) {
+            self::assertSame([], $socket->written);
+        }
+    }
+
+    public static function lineBreakProvider(): array
+    {
+        return [
+            ["USER user\r\nNOOP"],
+            ["USER user\nNOOP"],
+            ["USER user\rNOOP"],
+            ["USER user\0"],
+        ];
     }
 
     public function testReadStatusLineParsesOk(): void

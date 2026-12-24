@@ -49,10 +49,15 @@ final class Pop3Connection
     /**
      * Send a command and append CRLF.
      *
-     * TODO: Should we check if CRLF is already present and avoid double-CRLF?
+     * @throws Pop3ProtocolException If the command contains a line break or
+     *                               a null character.
      */
     public function sendLine(string $command): void
     {
+        if (strpbrk($command, "\r\n\0") !== false) {
+            throw new Pop3ProtocolException('Illegal CR, LF, or NUL character in POP3 command.');
+        }
+
         $this->client->write($command . "\r\n");
     }
 

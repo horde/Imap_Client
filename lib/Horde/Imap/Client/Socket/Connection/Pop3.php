@@ -42,6 +42,10 @@ class Horde_Imap_Client_Socket_Connection_Pop3 extends Horde_Imap_Client_Socket_
      */
     public function write($data, $debug = true)
     {
+        if (strpbrk($data, "\r\n\0") !== false) {
+            throw new Horde_Imap_Client_Exception('Illegal CR, LF, or NUL character in POP3 command.');
+        }
+
         if (@fwrite($this->_stream, $data . "\r\n") === false) {
             throw new Horde_Imap_Client_Exception(
                 Horde_Imap_Client_Translation::r("Server write error."),
