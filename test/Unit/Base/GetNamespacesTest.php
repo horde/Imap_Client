@@ -162,4 +162,21 @@ class GetNamespacesTest extends TestCase
             array_map('strval', $listed[0])
         );
     }
+
+    public function testNoNamespaceAndNoListResponse(): void
+    {
+        $ob = new class ([
+            'username' => 'user',
+            'password' => 'pass',
+        ]) extends Base {
+            protected function _getNamespaces()
+            {
+                return new Horde_Imap_Client_Namespace_List();
+            }
+        };
+
+        $result = $ob->getNamespaces([], ['ob_return' => true]);
+
+        $this->assertSame('', $result['']->delimiter);
+    }
 }

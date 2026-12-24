@@ -16,6 +16,7 @@ namespace Horde\Imap\Client\Test\Unit;
 
 use PHPUnit\Framework\Attributes\CoversNothing;
 use PHPUnit\Framework\TestCase;
+use Horde\Imap\Client\Test\Stub\Connection;
 use Horde\Imap\Client\Test\Stub\Socket;
 use Horde_Imap_Client_Data_Thread;
 use Horde_Imap_Client_Fetch_Results;
@@ -44,6 +45,17 @@ class SocketTest extends TestCase
     public function tearDown(): void
     {
         unset($this->test_ob);
+    }
+
+    public function testIdWithoutUntaggedResponse()
+    {
+        $this->test_ob->setConnection(new Connection([
+            '* CAPABILITY IMAP4rev1 ID',
+            '1 OK CAPABILITY completed.',
+            '2 OK ID completed.',
+        ]));
+
+        $this->assertSame([], $this->test_ob->getID());
     }
 
     public function testSimpleThreadParse()
