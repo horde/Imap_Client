@@ -504,7 +504,12 @@ class Horde_Imap_Client_Socket extends Horde_Imap_Client_Base
             $auth_mech = [$this->_init['authmethod']];
         }
 
-        $login_err = null;
+        $connection_err = $login_err = null;
+        /* Default error (see RFC 5530[3]). */
+        $denied = new Horde_Imap_Client_Exception(
+            Horde_Imap_Client_Translation::r("Mail server denied authentication."),
+            Horde_Imap_Client_Exception::LOGIN_AUTHENTICATIONFAILED
+        );
 
         foreach ($auth_mech as $method) {
             try {
@@ -514,11 +519,23 @@ class Horde_Imap_Client_Socket extends Horde_Imap_Client_Base
                 unset($this->_temp['referralcount']);
             } catch (Horde_Imap_Client_Exception_ServerResponse $e) {
                 $data = $e->resp_data;
-                if (isset($data['loginerr'])) {
-                    $login_err = $data['loginerr'];
-                }
+                $login_err = $data['loginerr'] ?? $login_err ?? $denied;
                 $resp = false;
             } catch (Horde_Imap_Client_Exception $e) {
+                /* The server failed the check, or it reported success before the
+                 * login was complete. Don't send credentials to it again. */
+                if (in_array($e->getCode(), [
+                    Horde_Imap_Client_Exception::LOGIN_SERVER_VERIFICATION_FAILED,
+                    Horde_Imap_Client_Exception::SERVER_READERROR,
+                ])) {
+                    $this->logout();
+                    throw $e;
+                }
+                /* Other mechanisms need a connection. */
+                if (is_null($this->_connection)) {
+                    $connection_err = $e;
+                    break;
+                }
                 $resp = false;
             }
 
@@ -564,18 +581,13 @@ class Horde_Imap_Client_Socket extends Horde_Imap_Client_Base
             try {
                 return $this->_login();
             } catch (Horde_Imap_Client_Exception $e) {
+                if ($connection_err) {
+                    throw $e;
+                }
             }
         }
 
-        /* Default to AUTHENTICATIONFAILED error (see RFC 5530[3]). */
-        if (is_null($login_err)) {
-            throw new Horde_Imap_Client_Exception(
-                Horde_Imap_Client_Translation::r("Mail server denied authentication."),
-                Horde_Imap_Client_Exception::LOGIN_AUTHENTICATIONFAILED
-            );
-        }
-
-        throw $login_err;
+        throw $login_err ?? $connection_err ?? $denied;
     }
 
     /**
@@ -711,22 +723,21 @@ class Horde_Imap_Client_Socket extends Horde_Imap_Client_Base
 
                 $cmd = $this->_command('AUTHENTICATE')->add([
                     $method,
-                    new Horde_Imap_Client_Interaction_Command_Continuation(function ($ob) use ($args) {
-                        return new Horde_Imap_Client_Data_Format_List(
-                            base64_encode(new Horde_Imap_Client_Auth_DigestMD5(
-                                $args[0],
-                                $args[1],
-                                base64_decode($ob->token->current()),
-                                $args[2],
-                                'imap'
-                            ))
+                    new Horde_Imap_Client_Interaction_Command_Continuation(function ($ob) use ($args, &$digest) {
+                        $digest = new Horde_Imap_Client_Auth_DigestMD5(
+                            $args[0],
+                            $args[1],
+                            base64_decode($ob->token->current()),
+                            $args[2],
+                            'imap'
                         );
+                        return new Horde_Imap_Client_Data_Format_List(base64_encode($digest));
                     }),
-                    new Horde_Imap_Client_Interaction_Command_Continuation(function ($ob) {
-                        if (strpos(base64_decode($ob->token->current()), 'rspauth=') === false) {
+                    new Horde_Imap_Client_Interaction_Command_Continuation(function ($ob) use (&$digest) {
+                        if (!$digest->parseServerFinalMessage(base64_decode($ob->token->current()))) {
                             throw new Horde_Imap_Client_Exception(
-                                Horde_Imap_Client_Translation::r("Unexpected response from server when authenticating."),
-                                Horde_Imap_Client_Exception::SERVER_CONNECT
+                                Horde_Imap_Client_Translation::r("Server failed verification check."),
+                                Horde_Imap_Client_Exception::LOGIN_SERVER_VERIFICATION_FAILED
                             );
                         }
 
@@ -2558,7 +2569,8 @@ class Horde_Imap_Client_Socket extends Horde_Imap_Client_Base
                 $e->setCode(Horde_Imap_Client_Exception::BADCHARSET);
             }
 
-            if (empty($this->_temp['search_retry'])) {
+            if (!is_null($this->_connection)
+                && empty($this->_temp['search_retry'])) {
                 $this->_temp['search_retry'] = true;
 
                 /* Bug #9842: Workaround broken Cyrus servers (as of
@@ -4372,9 +4384,12 @@ class Horde_Imap_Client_Socket extends Horde_Imap_Client_Base
                 }
             } catch (Horde_Imap_Client_Exception $e) {
                 switch ($e->getCode()) {
+                    case Horde_Imap_Client_Exception::DISCONNECT:
+                    case Horde_Imap_Client_Exception::SERVER_READTIMEOUT:
                     case Horde_Imap_Client_Exception::SERVER_WRITEERROR:
-                        $this->_temp['logout'] = true;
-                        $this->logout();
+                        /* The command can't be finished. The server would read
+                         * the next command as the rest of this one. */
+                        $this->_dropConnection();
                         break;
                 }
 
@@ -4384,33 +4399,14 @@ class Horde_Imap_Client_Socket extends Horde_Imap_Client_Base
 
         while ($cmd_count) {
             try {
-                if (! isset($read_start)) {
-                    $read_start = microtime(true);
-                }
-
-                if ($this->_getLine($pipeline) instanceof Horde_Imap_Client_Interaction_Server_Tagged) {
+                if ($this->_waitForLine($pipeline) instanceof Horde_Imap_Client_Interaction_Server_Tagged) {
                     --$cmd_count;
                 }
-
-                $read_start = null;
             } catch (Horde_Imap_Client_Exception $e) {
                 switch ($e->getCode()) {
                     case $e::DISCONNECT:
-                        /* Guaranteed to have no more data incoming, so we can
-                         * immediately logout. */
-                        $this->_temp['logout'] = true;
-                        $this->logout();
-                        throw $e;
-
                     case $e::SERVER_READTIMEOUT:
-                        $read_now = microtime(true);
-                        $t_read = $read_now - $read_start;
-                        if ($t_read <= $this->_params['read_timeout']) {
-                            break;
-                        }
-
-                        $this->_temp['logout'] = true;
-                        $this->logout();
+                        $this->_dropConnection();
                         throw $e;
 
                     default:
@@ -4558,7 +4554,7 @@ class Horde_Imap_Client_Socket extends Horde_Imap_Client_Base
     protected function _processCmdContinuation($pipeline, $noexception = false)
     {
         do {
-            $ob = $this->_getLine($pipeline);
+            $ob = $this->_waitForLine($pipeline);
         } while ($ob instanceof Horde_Imap_Client_Interaction_Server_Untagged);
 
         if ($ob instanceof Horde_Imap_Client_Interaction_Server_Continuation) {
@@ -4617,6 +4613,47 @@ class Horde_Imap_Client_Socket extends Horde_Imap_Client_Base
         }
 
         return $ob;
+    }
+
+    /**
+     * Gets the next line from the IMAP server. A single read gives up after
+     * 'timeout'. It is repeated until 'read_timeout' has passed, because a
+     * slow answer to a command can still arrive.
+     *
+     * @param Horde_Imap_Client_Interaction_Pipeline $pipeline  Pipeline
+     *                                                          object.
+     *
+     * @return Horde_Imap_Client_Interaction_Server  Server object.
+     *
+     * @throws Horde_Imap_Client_Exception
+     */
+    protected function _waitForLine(
+        Horde_Imap_Client_Interaction_Pipeline $pipeline
+    ) {
+        $read_start = hrtime(true);
+
+        while (true) {
+            try {
+                return $this->_getLine($pipeline);
+            } catch (Horde_Imap_Client_Exception $e) {
+                if (($e->getCode() != $e::SERVER_READTIMEOUT) ||
+                    ((hrtime(true) - $read_start) / 1e9 > $this->_params['read_timeout'])) {
+                    throw $e;
+                }
+            }
+        }
+    }
+
+    /**
+     * Closes a connection that can't be used anymore. The 'logout' flag makes
+     * logout() skip the LOGOUT command, and must not stay set for the next
+     * connection.
+     */
+    protected function _dropConnection()
+    {
+        $this->_temp['logout'] = true;
+        $this->logout();
+        unset($this->_temp['logout']);
     }
 
     /**
