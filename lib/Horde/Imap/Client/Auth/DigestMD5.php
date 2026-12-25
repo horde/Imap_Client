@@ -81,7 +81,7 @@ class Horde_Imap_Client_Auth_DigestMD5
      * @param string $pass       Password.
      * @param string $challenge  The digest challenge sent by the server.
      * @param string $hostname   The hostname of the machine connecting to.
-     * @param string $service    The service name (e.g. 'imap', 'pop3').
+     * @param string $service    The service name (e.g. 'imap', 'pop').
      *
      * @throws Horde_Imap_Client_Exception
      */
