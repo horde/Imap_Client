@@ -2245,17 +2245,7 @@ class Horde_Imap_Client_Socket extends Horde_Imap_Client_Base
             $squery->flag(Horde_Imap_Client::FLAG_DELETED, true);
             $squery->ids($ids, true);
 
-            $s_res = $this->search($mailbox, $squery, [
-                'results' => [
-                    Horde_Imap_Client::SEARCH_RESULTS_MATCH,
-                    Horde_Imap_Client::SEARCH_RESULTS_SAVE,
-                ],
-            ]);
-
-            $this->store($mailbox, [
-                'ids' => empty($s_res['save']) ? $s_res['match'] : $this->getIdsOb(Horde_Imap_Client_Ids::SEARCH_RES),
-                'remove' => [Horde_Imap_Client::FLAG_DELETED],
-            ]);
+            $s_res = $this->search($mailbox, $squery);
 
             $unflag = $s_res['match'];
         }
@@ -2288,10 +2278,19 @@ class Horde_Imap_Client_Socket extends Horde_Imap_Client_Base
 
             $resp = $this->_sendCmd($pipeline);
         } else {
+            /* Flag the requested messages before unflagging the others. If the
+             * server rejects it, the others keep their flag. */
             if (!empty($options['delete'])) {
                 $this->store($mailbox, [
                     'add' => [Horde_Imap_Client::FLAG_DELETED],
                     'ids' => $ids,
+                ]);
+            }
+
+            if (count($unflag)) {
+                $this->store($mailbox, [
+                    'ids' => $unflag,
+                    'remove' => [Horde_Imap_Client::FLAG_DELETED],
                 ]);
             }
 
@@ -3726,7 +3725,7 @@ class Horde_Imap_Client_Socket extends Horde_Imap_Client_Base
                 $this->noop();
             }
 
-            return $pipeline->data['modified'];
+            throw $e;
         }
     }
 
