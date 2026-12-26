@@ -576,7 +576,8 @@ class Horde_Imap_Client_Socket extends Horde_Imap_Client_Base
             try {
                 return $this->_login();
             } catch (Horde_Imap_Client_Exception $e) {
-                if ($connection_err) {
+                if ($connection_err
+                    || ($e->getCode() == Horde_Imap_Client_Exception::LOGIN_SERVER_VERIFICATION_FAILED)) {
                     throw $e;
                 }
             }
@@ -2592,6 +2593,10 @@ class Horde_Imap_Client_Socket extends Horde_Imap_Client_Base
                             $options['_query'] = $new_query->build($this);
                             return $this->_search($new_query, $options);
                         } catch (Horde_Imap_Client_Exception $e) {
+                            /* Other charsets need a connection. */
+                            if (is_null($this->_connection)) {
+                                break;
+                            }
                         }
                     }
                 }
@@ -4632,8 +4637,8 @@ class Horde_Imap_Client_Socket extends Horde_Imap_Client_Base
             try {
                 return $this->_getLine($pipeline);
             } catch (Horde_Imap_Client_Exception $e) {
-                if (($e->getCode() != $e::SERVER_READTIMEOUT) ||
-                    ((hrtime(true) - $read_start) / 1e9 > $this->_params['read_timeout'])) {
+                if (($e->getCode() != $e::SERVER_READTIMEOUT)
+                    || ((hrtime(true) - $read_start) / 1e9 > $this->_params['read_timeout'])) {
                     throw $e;
                 }
             }

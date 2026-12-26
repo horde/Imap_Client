@@ -167,6 +167,34 @@ class SocketReadTimeoutTest extends TestCase
         }
     }
 
+    /**
+     * The refused login with the previous mechanism must not hide that the
+     * server failed the verification in the login from scratch.
+     */
+    public function testRepeatedLoginReportsFailedServerVerification(): void
+    {
+        $socket = $this->createSocket(new Connection([
+            '* CAPABILITY IMAP4rev1',
+            '1 OK CAPABILITY completed.',
+            '2 OK [CAPABILITY IMAP4rev1] Logged in.',
+        ]), 0);
+        $socket->login();
+        $socket->logout();
+
+        $socket->setConnection(new Connection([
+            '3 NO Login failed.',
+            '* CAPABILITY IMAP4rev1 AUTH=SCRAM-SHA-1',
+            '4 OK CAPABILITY completed.',
+            '+ ',
+            '+ ' . base64_encode('r=nonce,s=c2FsdA==,i=1'),
+            '+ ' . base64_encode('v=signature'),
+        ]));
+
+        $this->expectException(Horde_Imap_Client_Exception::class);
+        $this->expectExceptionCode(Horde_Imap_Client_Exception::LOGIN_SERVER_VERIFICATION_FAILED);
+        $socket->login();
+    }
+
     public function testRepeatedLoginUsesNewConnectionWhenConnectionWasDropped(): void
     {
         $connection = new Connection([
@@ -214,6 +242,28 @@ class SocketReadTimeoutTest extends TestCase
             $socket->search('INBOX', $query);
         });
         $this->assertSame('4 UID SEARCH RETURN (ALL COUNT) CHARSET UTF-8 TEXT {5}', end($connection->written));
+    }
+
+    public function testSearchTriesNoOtherCharsetWhenConnectionWasDropped(): void
+    {
+        $connection = new Connection([
+            '* CAPABILITY IMAP4rev1',
+            '1 OK CAPABILITY completed.',
+            '2 OK [CAPABILITY IMAP4rev1] Logged in.',
+            '* 1 EXISTS',
+            '3 OK [READ-ONLY] EXAMINE completed.',
+            '4 NO [BADCHARSET (ISO-8859-1 ISO-8859-15)] Unknown charset.',
+            Connection::READ_TIMEOUT,
+        ]);
+        $socket = $this->createSocket($connection, 0);
+        $query = new Horde_Imap_Client_Search_Query();
+        $query->charset('UTF-8', false);
+        $query->text('été', false);
+
+        $this->assertReadTimeout(function () use ($socket, $query) {
+            $socket->search('INBOX', $query);
+        });
+        $this->assertSame('5 UID SEARCH CHARSET ISO-8859-1 TEXT {3}', end($connection->written));
     }
 
     public function testNewConnectionTreatsByeAsDisconnect(): void
