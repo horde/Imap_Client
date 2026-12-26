@@ -19,6 +19,7 @@ use Horde_Imap_Client_Ids;
 use Horde_Imap_Client_Interaction_Pipeline;
 use Horde_Imap_Client_Interaction_Server;
 use Horde_Imap_Client_Socket;
+use Horde_Imap_Client_Socket_Connection_Socket;
 use Horde_Imap_Client_Tokenize;
 
 /**
@@ -33,6 +34,9 @@ class Socket extends Horde_Imap_Client_Socket
 {
     public $fetch_results;
 
+    /** Used instead of connecting to a server. */
+    public ?Horde_Imap_Client_Socket_Connection_Socket $nextConnection = null;
+
     private bool $captureSendCmd = false;
 
     public ?Horde_Imap_Client_Interaction_Pipeline $capturedPipeline = null;
@@ -46,9 +50,24 @@ class Socket extends Horde_Imap_Client_Socket
         return parent::_sendCmd($cmd);
     }
 
+    public function setConnection(Horde_Imap_Client_Socket_Connection_Socket $connection): void
+    {
+        $this->_connection = $connection;
+    }
+
     public function getThreadSort($data)
     {
         return new Horde_Imap_Client_Data_Thread($this->doServerResponse($this->_pipeline(), $data)->data['threadparse'], 'uid');
+    }
+
+    public function hasConnection(): bool
+    {
+        return !is_null($this->_connection);
+    }
+
+    public function tryLogin(string $method)
+    {
+        return $this->_tryLogin($method);
     }
 
     public function parseNamespace($data)
@@ -120,5 +139,11 @@ class Socket extends Horde_Imap_Client_Socket
         $this->_init['capability'] = new Horde_Imap_Client_Data_Capability_Imap();
         $this->_vanished($modseq, $ids);
         return $this->capturedPipeline;
+    }
+
+    protected function _connect()
+    {
+        $this->_connection ??= $this->nextConnection;
+        parent::_connect();
     }
 }
