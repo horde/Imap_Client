@@ -1145,26 +1145,22 @@ class Horde_Imap_Client_Socket extends Horde_Imap_Client_Base
     {
         if (!empty($exts) && $this->_capability('ENABLE')) {
             $c = $this->_capability();
-            $todo = [];
 
-            // Only enable non-enabled extensions.
+            /* Don't skip extensions that are already marked: the marks
+             * outlive the connection, but ENABLE only lasts until it is
+             * closed (RFC 5161 [3.1]). */
             foreach ($exts as $val) {
-                if (!$c->isEnabled($val)) {
-                    $c->enable($val);
-                    $todo[] = $val;
-                }
+                $c->enable($val);
             }
 
-            if (!empty($todo)) {
-                $cmd = $this->_command('ENABLE')->add($todo);
-                $cmd->on_error = function () use ($todo, $c) {
-                    /* Something went wrong... disable the extensions. */
-                    foreach ($todo as $val) {
-                        $c->enable($val, false);
-                    }
-                };
-                $this->_cmdQueue[] = $cmd;
-            }
+            $cmd = $this->_command('ENABLE')->add($exts);
+            $cmd->on_error = function () use ($exts, $c) {
+                /* Something went wrong... disable the extensions. */
+                foreach ($exts as $val) {
+                    $c->enable($val, false);
+                }
+            };
+            $this->_cmdQueue[] = $cmd;
         }
     }
 
