@@ -467,6 +467,11 @@ class ImapFetchParserTest extends TestCase
         self::assertSame('', (string) $result->getFullMsg());
         self::assertSame('', (string) $result->getBodyPart('1'));
         self::assertNull($result->getBodyPartSize('1'));
+        // A missing ']' used to collapse the section id to '', so the
+        // payload was stored under the empty key rather than under part 1.
+        self::assertSame('', (string) $result->getBodyPart(''));
+        self::assertNull($result->getBinaryBodyPart(''));
+        self::assertNull($result->getBodyPartSize(''));
         self::assertSame('WORLD', (string) $result->getBodyPart('2'));
         self::assertSame(5, $result->getUid());
     }

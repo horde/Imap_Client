@@ -367,6 +367,10 @@ class SocketTest extends TestCase
         $this->assertSame('', $fetch->getFullMsg());
         $this->assertSame('', $fetch->getBodyPart('1'));
         $this->assertNull($fetch->getBodyPartSize('1'));
+        /* A missing ']' used to collapse the section id to the empty
+         * string, so BINARY / BINARY.SIZE stored the payload under ''. */
+        $this->assertSame('', $fetch->getBodyPart(''));
+        $this->assertNull($fetch->getBodyPartSize(''));
         $this->assertSame('WORLD', $fetch->getBodyPart('2'));
     }
 
