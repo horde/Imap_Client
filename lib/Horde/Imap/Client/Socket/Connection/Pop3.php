@@ -42,7 +42,7 @@ class Horde_Imap_Client_Socket_Connection_Pop3 extends Horde_Imap_Client_Socket_
      */
     public function write($data, $debug = true)
     {
-        if (fwrite($this->_stream, $data . "\r\n") === false) {
+        if (@fwrite($this->_stream, $data . "\r\n") === false) {
             throw new Horde_Imap_Client_Exception(
                 Horde_Imap_Client_Translation::r("Server write error."),
                 Horde_Imap_Client_Exception::SERVER_WRITEERROR
@@ -77,7 +77,7 @@ class Horde_Imap_Client_Socket_Connection_Pop3 extends Horde_Imap_Client_Socket_
             );
         }
 
-        if (($read = fgets($this->_stream)) === false) {
+        if (($read = @fgets($this->_stream)) === false) {
             $this->_params['debug']->info('ERROR: read/timeout error.');
             throw new Horde_Imap_Client_Exception(
                 Horde_Imap_Client_Translation::r("Error when communicating with the mail server."),
