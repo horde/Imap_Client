@@ -116,4 +116,22 @@ class AuthTest extends TestCase
         ];
     }
 
+    #[DataProvider('invalidIterationCountProvider')]
+    public function testScramRejectsInvalidIterationCount($count): void
+    {
+        $ob = new Scram('user', 'pencil');
+        $ob->setNonce('nonce');
+
+        $this->assertFalse($ob->parseServerFirstMessage('r=nonce,s=c2FsdA==,i=' . $count));
+    }
+
+    public static function invalidIterationCountProvider(): array
+    {
+        return [
+            ['0'],
+            ['x'],
+            ['2000001'],
+        ];
+    }
+
 }
