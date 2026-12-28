@@ -232,17 +232,18 @@ class ImapClientAppendExtensionsTest extends TestCase
     public function testUtf8AcceptWrapsMessage(): void
     {
         $socket = $this->socket(
-            '* OK [CAPABILITY IMAP4rev2] Server ready.',
+            '* OK [CAPABILITY IMAP4rev1 UTF8=ACCEPT] Server ready.',
+            '+ go',
             'A1 OK [APPENDUID 1 5] APPEND completed.',
         );
         $client = $this->client($socket);
         // Prime the enabled state the way login()'s negotiateRev2 would.
-        $client->getCapability()->enable('IMAP4REV2');
+        $client->getCapability()->enable('UTF8=ACCEPT');
 
-        $client->append('Drafts', [['data' => 'hi']]);
+        $client->append('Drafts', [['data' => "hi\r\n"]]);
 
-        // RFC 6855 §4: UTF8 (<literal>) wrapper.
-        self::assertSame('A1 APPEND Drafts (UTF8 (hi))', $socket->written[0]);
+        // RFC 6855 §4: UTF8 (<literal8>) wrapper.
+        self::assertSame("A1 APPEND Drafts UTF8 (~{4}\r\nhi\r\n)\r\n", implode('', $socket->rawWritten));
     }
 
     public function testCatenateTextAndUrl(): void
