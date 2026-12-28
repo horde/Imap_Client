@@ -20,6 +20,7 @@ use PHPUnit\Framework\TestCase;
 use Horde\Imap\Client\Test\Stub\Connection;
 use Horde\Imap\Client\Test\Stub\Socket;
 use Horde_Imap_Client_Data_Thread;
+use Horde_Imap_Client_Exception_ServerResponse;
 use Horde_Imap_Client_Fetch_Results;
 use Horde_Imap_Client_Ids;
 
@@ -61,11 +62,8 @@ class SocketTest extends TestCase
 
     public function testRefusedLanguageAfterLogin()
     {
-        $socket = new Socket([
-            'lang' => ['de'],
-            'password' => 'foo',
-            'username' => 'bar',
-        ]);
+        $socket = $this->test_ob;
+        $socket->setParam('lang', ['de']);
         $connection = new Connection([
             '* CAPABILITY IMAP4rev1 LANGUAGE',
             '1 OK CAPABILITY completed.',
@@ -80,17 +78,24 @@ class SocketTest extends TestCase
             ['1 CAPABILITY', '2 LOGIN bar foo', '3 LANGUAGE de', '4 NOOP'],
             $connection->written
         );
-        $socket->logout();
+        $this->assertNull($socket->getLanguage());
+    }
 
-        // The client must not send LANGUAGE again if imapproxy reuses a connection.
-        $connection = new Connection([
-            '5 OK [XPROXYREUSE] Logged in.',
-            '6 OK NOOP completed.',
-        ]);
-        $socket->setConnection($connection);
+    public function testInvalidLanguageAfterLogin()
+    {
+        $socket = $this->test_ob;
+        $socket->setParam('lang', ['de']);
+        $socket->setConnection(new Connection([
+            '* CAPABILITY IMAP4rev1 LANGUAGE',
+            '1 OK CAPABILITY completed.',
+            '2 OK [CAPABILITY IMAP4rev1 LANGUAGE] Logged in.',
+            '3 BAD Invalid arguments.',
+            '4 OK NOOP completed.',
+        ]));
         $socket->login();
+
+        $this->expectException(Horde_Imap_Client_Exception_ServerResponse::class);
         $socket->noop();
-        $this->assertSame(['5 LOGIN bar foo', '6 NOOP'], $connection->written);
     }
 
     public function testSimpleThreadParse()

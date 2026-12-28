@@ -1081,11 +1081,9 @@ class Horde_Imap_Client_Socket extends Horde_Imap_Client_Base
         }
 
         if (!empty($this->_temp['lang_queue'])) {
-            // A refused language must not fail the next command.
-            $cmd->on_error = function () {
-                $this->_setInit('lang', false);
-                return true;
-            };
+            // NO means that the server supports none of the languages and goes on
+            // with its current one. BAD (invalid arguments) is still an error.
+            $cmd->on_error = static fn() => $cmd->response->status === Horde_Imap_Client_Interaction_Server::NO;
             $this->_cmdQueue[] = $cmd;
             return [];
         }
