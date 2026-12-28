@@ -859,31 +859,35 @@ class Horde_Imap_Client_Socket extends Horde_Imap_Client_Base
      *
      * @param string $method    AUTHENTICATE SASL method.
      * @param string $ir        Initial client response.
-     * @param string $username  Username to show in the debug log instead of
-     *                          the raw data.
+     * @param string $username  If set, log a username message in debug log
+     *                          instead of raw data.
      *
      * @return Horde_Imap_Client_Interaction_Command  A command object.
      */
-    protected function _authInitialResponse($method, $ir, $username)
+    protected function _authInitialResponse($method, $ir, $username = null)
     {
         $cmd = $this->_command('AUTHENTICATE')->add($method);
 
         if ($this->_capability('SASL-IR')) {
             // IMAP Extension for SASL Initial Client Response (RFC 4959)
             $cmd->add($ir);
-            $cmd->debug = [
-                sprintf('AUTHENTICATE %s [INITIAL CLIENT RESPONSE (username: %s)]', $method, $username),
-            ];
+            if ($username) {
+                $cmd->debug = [
+                    sprintf('AUTHENTICATE %s [INITIAL CLIENT RESPONSE (username: %s)]', $method, $username),
+                ];
+            }
         } else {
             $cmd->add(
                 new Horde_Imap_Client_Interaction_Command_Continuation(function ($ob) use ($ir) {
                     return new Horde_Imap_Client_Data_Format_List($ir);
                 })
             );
-            $cmd->debug = [
-                null,
-                sprintf('[INITIAL CLIENT RESPONSE (username: %s)]', $username),
-            ];
+            if ($username) {
+                $cmd->debug = [
+                    null,
+                    sprintf('[INITIAL CLIENT RESPONSE (username: %s)]', $username),
+                ];
+            }
         }
 
         return $cmd;
