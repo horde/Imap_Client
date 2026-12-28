@@ -373,6 +373,11 @@ class Horde_Imap_Client_Socket extends Horde_Imap_Client_Base
 
         $this->_connect();
 
+        // With PREAUTH, _connect() has already finished the login.
+        if ($this->_isAuthenticated) {
+            return false;
+        }
+
         $first_login = empty($this->_init['authmethod']);
 
         // Switch to secure channel if using TLS.
