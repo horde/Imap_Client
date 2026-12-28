@@ -185,6 +185,117 @@ class ImapClientMessageOpsTest extends TestCase
         );
     }
 
+    public function testExpungeWithoutUidplusKeepsOtherDeletedMessages(): void
+    {
+        $socket = $this->socket(
+            '* OK [CAPABILITY IMAP4rev1] Server ready.',
+            'A1 OK STORE completed.',
+            '* SEARCH 7 9',
+            'A2 OK SEARCH completed.',
+            'A3 OK STORE completed.',
+            '* 2 EXPUNGE',
+            'A4 OK EXPUNGE completed.',
+            'A5 OK STORE completed.',
+        );
+        $client = $this->client($socket);
+
+        $result = $client->expunge('INBOX', [
+            'ids' => new ImapIdSet([5], false),
+            'delete' => true,
+            'list' => true,
+        ]);
+
+        self::assertSame(
+            [
+                'A1 UID STORE 5 +FLAGS.SILENT (\\deleted)',
+                'A2 UID SEARCH DELETED NOT UID 5',
+                'A3 UID STORE 7,9 -FLAGS.SILENT (\\deleted)',
+                'A4 EXPUNGE',
+                'A5 UID STORE 7,9 +FLAGS.SILENT (\\deleted)',
+            ],
+            $socket->written,
+        );
+        self::assertSame([2], $result->toArray());
+    }
+
+    public function testExpungeBySequenceNumberRemovesOnlyThatMessage(): void
+    {
+        $socket = $this->socket(
+            '* OK [CAPABILITY IMAP4rev1 UIDPLUS] Server ready.',
+            '* SEARCH 5',
+            'A1 OK SEARCH completed.',
+            '* 1 EXPUNGE',
+            'A2 OK EXPUNGE completed.',
+        );
+        $client = $this->client($socket);
+
+        $client->expunge('INBOX', ['ids' => new ImapIdSet([1], true)]);
+
+        self::assertSame(['A1 UID SEARCH 1', 'A2 UID EXPUNGE 5'], $socket->written);
+    }
+
+    public function testExpungeByUnknownSequenceNumberRemovesNothing(): void
+    {
+        $socket = $this->socket(
+            '* OK [CAPABILITY IMAP4rev1 UIDPLUS] Server ready.',
+            '* SEARCH',
+            'A1 OK SEARCH completed.',
+        );
+        $client = $this->client($socket);
+
+        $client->expunge('INBOX', ['ids' => new ImapIdSet([9], true)]);
+
+        self::assertSame(['A1 UID SEARCH 9'], $socket->written);
+    }
+
+    public function testExpungeWithoutOtherDeletedMessagesChangesNoFlags(): void
+    {
+        $socket = $this->socket(
+            '* OK [CAPABILITY IMAP4rev1] Server ready.',
+            '* SEARCH',
+            'A1 OK SEARCH completed.',
+            'A2 OK EXPUNGE completed.',
+        );
+        $client = $this->client($socket);
+
+        $client->expunge('INBOX', ['ids' => new ImapIdSet([5], false)]);
+
+        self::assertSame(['A1 UID SEARCH DELETED NOT UID 5', 'A2 EXPUNGE'], $socket->written);
+    }
+
+    public function testExpungeRestoresFlagsAfterRejection(): void
+    {
+        $socket = $this->socket(
+            '* OK [CAPABILITY IMAP4rev1] Server ready.',
+            '* SEARCH 7',
+            'A1 OK SEARCH completed.',
+            'A2 OK STORE completed.',
+            'A3 NO EXPUNGE failed.',
+            'A4 OK STORE completed.',
+        );
+        $client = $this->client($socket);
+
+        try {
+            $client->expunge('INBOX', ['ids' => new ImapIdSet([5], false)]);
+            self::fail('The rejected EXPUNGE must be reported.');
+        } catch (ServerResponseException $e) {
+            self::assertSame('EXPUNGE', $e->command);
+        }
+
+        self::assertSame('A4 UID STORE 7 +FLAGS.SILENT (\\deleted)', end($socket->written));
+    }
+
+    public function testExpungeEmptyIdsSendsNothing(): void
+    {
+        $socket = $this->socket('* OK [CAPABILITY IMAP4rev1] Server ready.');
+        $client = $this->client($socket);
+
+        $client->expunge('INBOX', ['ids' => new ImapIdSet([], false)]);
+        $client->expunge('INBOX', ['ids' => new ImapIdSet([], true)]);
+
+        self::assertSame([], $socket->written);
+    }
+
     public function testExpungeWithoutListReturnsEmpty(): void
     {
         $socket = $this->socket(

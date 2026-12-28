@@ -1002,7 +1002,12 @@ final class ImapClient implements ImapProtocol, ImapAclAware, ImapQuotaAware, Im
 
     /**
      * Permanently remove messages flagged `\Deleted` (RFC 3501 §6.4.3)
-     * or a UID subset of them with `UID EXPUNGE` (UIDPLUS, RFC 4315).
+     * or, with `ids`, only the flagged messages in that set. An empty set
+     * removes nothing.
+     *
+     * Without UIDPLUS (RFC 4315) the server can only remove all flagged
+     * messages. The ones that are not in `ids` then lose their flag until
+     * the `EXPUNGE` is done.
      *
      * With `delete: true` the requested `ids` are flagged `\Deleted`
      * first. With `list: true` the expunged messages are collected and
@@ -1024,20 +1029,39 @@ final class ImapClient implements ImapProtocol, ImapAclAware, ImapQuotaAware, Im
         $this->connect();
 
         $ids = $options['ids'] ?? null;
-        $uidExpunge = $this->getCapability()->query('UIDPLUS')
-            && $ids instanceof ImapIdSet
-            && !$ids->isEmpty()
-            && !$ids->isSequence();
 
-        if (!empty($options['delete']) && $ids instanceof ImapIdSet && !$ids->isEmpty()) {
+        // ids() ignores an empty set, so the search would match all messages.
+        if ($ids instanceof ImapIdSet && $ids->isSequence() && !$ids->isEmpty()) {
+            $ids = $this->search($mailbox, (new ImapSearchQuery())->ids($ids))->match;
+        }
+
+        if ($ids !== null && (!$ids instanceof ImapIdSet || $ids->isEmpty())) {
+            return new ImapIdSet([], true);
+        }
+
+        if (!empty($options['delete']) && $ids !== null) {
             $this->store($mailbox, ['ids' => $ids, 'add' => [SystemFlag::Deleted]]);
         }
 
-        if ($uidExpunge) {
-            // RFC 4315 §2.1: UID EXPUNGE only touches the given UIDs.
-            $result = $this->interaction->send('UID EXPUNGE', [new ImapWireAtom((string) $ids)]);
-        } else {
-            $result = $this->interaction->send('EXPUNGE');
+        $uidExpunge = $ids !== null && $this->getCapability()->query('UIDPLUS');
+        $keep = new ImapIdSet();
+
+        if ($ids !== null && !$uidExpunge) {
+            $query = (new ImapSearchQuery())->flag(SystemFlag::Deleted->value)->ids($ids, not: true);
+            $keep = $this->search($mailbox, $query)->match;
+        }
+
+        try {
+            $this->store($mailbox, ['ids' => $keep, 'remove' => [SystemFlag::Deleted]]);
+
+            if ($uidExpunge) {
+                // RFC 4315 §2.1: UID EXPUNGE only touches the given UIDs.
+                $result = $this->interaction->send('UID EXPUNGE', [new ImapWireAtom((string) $ids)]);
+            } else {
+                $result = $this->interaction->send('EXPUNGE');
+            }
+        } finally {
+            $this->store($mailbox, ['ids' => $keep, 'add' => [SystemFlag::Deleted]]);
         }
 
         // Drop expunged messages from the cache. VANISHED (QRESYNC) always
@@ -1077,8 +1101,8 @@ final class ImapClient implements ImapProtocol, ImapAclAware, ImapQuotaAware, Im
      * Move messages to another mailbox.
      *
      * Uses the `MOVE` command (RFC 6851) when the server advertises it,
-     * otherwise falls back to `COPY` followed by expunging the source
-     * messages (flagging them `\Deleted` and running `UID EXPUNGE`).
+     * otherwise falls back to `COPY` followed by {@see expunge()} for the
+     * source messages.
      *
      * @param array{ids?: MessageIdSet, create?: bool} $options
      *
