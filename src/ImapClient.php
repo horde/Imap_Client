@@ -1178,11 +1178,13 @@ final class ImapClient implements ImapProtocol, ImapAclAware, ImapQuotaAware, Im
      *                                            or a `url` CATENATE part is
      *                                            combined with `binary`.
      * @throws ServerResponseException          If the server rejects the APPEND.
-     * @throws WireEncodingException            If stream input is invalid or cannot be read.
+     * @throws WireEncodingException            If message data is invalid or cannot be read or buffered.
      */
     public function append(string $mailbox, array $data, array $options = []): MessageIdSet
     {
         $this->connect();
+
+        $utf8 = $this->getCapability()->isEnabled('UTF8=ACCEPT');
 
         // Prepare the entire batch before sending any APPEND, including when
         // MULTIAPPEND is unavailable. Capture each stream's original position
@@ -1218,8 +1220,8 @@ final class ImapClient implements ImapProtocol, ImapAclAware, ImapQuotaAware, Im
                 }
                 $value = fopen('php://temp', 'w+b');
                 foreach ($message['catenate'] as $part) {
-                    if (isset($part['text'])) {
-                        fwrite($value, $part['text']);
+                    if (isset($part['text']) && fwrite($value, $part['text']) !== strlen($part['text'])) {
+                        throw new WireEncodingException('Cannot buffer the APPEND message.');
                     }
                 }
                 rewind($value);
@@ -1233,15 +1235,18 @@ final class ImapClient implements ImapProtocol, ImapAclAware, ImapQuotaAware, Im
             if ($binary && !$this->getCapability()->query('BINARY')) {
                 throw new CapabilityNotSupportedException('Binary APPEND requires the BINARY extension.');
             }
-            if (is_string($value) && $binary) {
-                // Route forced-binary strings through the stream path, the
-                // only literal encoding that can force literal8.
-                $value = fopen('php://temp', 'w+b');
-                fwrite($value, $message['data']);
-                rewind($value);
+            if (is_string($value) && ($binary || $utf8)) {
+                // Route these strings through the stream path, the only
+                // literal encoding that can force literal8.
+                $copy = fopen('php://temp', 'w+b');
+                if (fwrite($copy, $value) !== strlen($value)) {
+                    throw new WireEncodingException('Cannot buffer the APPEND message.');
+                }
+                rewind($copy);
+                $value = $copy;
             }
             if (!is_string($value)) {
-                $stream = new ImapWireStream($value, $this->utf8Enabled() || $binary, $length);
+                $stream = new ImapWireStream($value, $utf8 || $binary, $length);
                 if ($stream->containsNul() && !$this->getCapability()->query('BINARY')) {
                     throw new CapabilityNotSupportedException('A stream containing NUL requires the BINARY extension.');
                 }
@@ -1336,20 +1341,15 @@ final class ImapClient implements ImapProtocol, ImapAclAware, ImapQuotaAware, Im
 
         $value = $message['data'] ?? '';
         $content = $value instanceof ImapWireStream ? $value : new ImapWireString($value);
-        if ($content instanceof ImapWireStream && $this->utf8Enabled()) {
+        if ($this->getCapability()->isEnabled('UTF8=ACCEPT')) {
             // RFC 6855 section 4: UTF8 SP '(' literal8 ')'. The surrounding
-            // append-data itself is not a parenthesized list.
+            // append-data itself is not a parenthesized list. IMAP4rev2 alone
+            // doesn't have this form (RFC 9051 §9).
             $arguments[] = new ImapWireAtom('UTF8');
-            $arguments[] = new ImapWireList([$content]);
-            return $arguments;
+            $content = new ImapWireList([$content]);
         }
 
-        // RFC 6855 §4: under UTF8=ACCEPT, an appended message is wrapped as
-        // UTF8 (...). literal8 (~{n}) is chosen automatically by the wire
-        // layer for 8-bit content (RFC 3516).
-        $arguments[] = $this->utf8Enabled()
-            ? new ImapWireList([new ImapWireAtom('UTF8'), new ImapWireList([$content])])
-            : $content;
+        $arguments[] = $content;
 
         return $arguments;
     }
@@ -2382,7 +2382,8 @@ final class ImapClient implements ImapProtocol, ImapAclAware, ImapQuotaAware, Im
 
     /**
      * Whether the connection is in UTF-8 mode: either `UTF8=ACCEPT` is
-     * enabled (RFC 6855) or `IMAP4REV2`, which implies it (RFC 9051 §5.1).
+     * enabled (RFC 6855) or `IMAP4REV2`, which implies it (RFC 9051 §5.1)
+     * except for the `UTF8 (...)` form of APPEND.
      * Drives both mailbox-name encoding and SEARCH CHARSET suppression.
      */
     private function utf8Enabled(): bool

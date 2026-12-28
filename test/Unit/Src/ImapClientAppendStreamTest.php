@@ -179,6 +179,17 @@ class ImapClientAppendStreamTest extends TestCase
         self::assertSame("A1 APPEND INBOX UTF8 (~{5}\r\nhello)\r\n", implode('', $socket->rawWritten));
     }
 
+    public function testImap4Rev2SendsPlainLiterals(): void
+    {
+        $message = "Subject: Grüße\r\n\r\n";
+        $literal = '{' . strlen($message) . "}\r\n" . $message;
+        $socket = $this->socket('IMAP4rev2 MULTIAPPEND', '+ ready', '+ ready', 'A1 OK done');
+        $client = $this->client($socket);
+        $client->getCapability()->enable('IMAP4REV2');
+        $client->append('INBOX', [['data' => $message], ['data' => $this->stream($message)]]);
+        self::assertSame("A1 APPEND INBOX {$literal} {$literal}\r\n", implode('', $socket->rawWritten));
+    }
+
     public function testStreamWorksAlongsideFlagsAndInternalDate(): void
     {
         $socket = $this->socket('UIDPLUS', '+ ready', 'A1 OK done');
