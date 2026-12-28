@@ -491,6 +491,19 @@ class Pop3ClientTest extends TestCase
         self::assertSame(2, $results['uidl-b']->getSeq());
     }
 
+    public function testFetchOfUidsGoesOnAfterLogout(): void
+    {
+        $socket = new InMemoryPop3Socket(['+OK POP3 ready', '+OK', '1 uidl-a', '2 uidl-b', '.', '+OK Bye']);
+        $client = $this->client($socket);
+        $messages = $client->fetch('INBOX', new Pop3IdSet([1, 2], true), (new Pop3FetchQuery())->uid());
+        $messages->current();
+
+        $client->logout();
+        $messages->next();
+
+        self::assertSame('uidl-b', $messages->current()->getUid());
+    }
+
     public function testFetchImapDateParsesDateHeaderViaTop(): void
     {
         $socket = new InMemoryPop3Socket([

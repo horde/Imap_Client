@@ -54,6 +54,9 @@ final class Pop3Client implements MailboxProtocol
 {
     private ?ClientInterface $client;
 
+    /** Did the caller supply the socket? Then only the caller can replace it. */
+    private readonly bool $injected;
+
     private ?Pop3Connection $connection = null;
 
     private ?Pop3Capability $capability = null;
@@ -73,6 +76,7 @@ final class Pop3Client implements MailboxProtocol
         ?ClientInterface $client = null,
     ) {
         $this->client = $client;
+        $this->injected = $client !== null;
     }
 
     public function getCapability(): Pop3Capability
@@ -86,16 +90,13 @@ final class Pop3Client implements MailboxProtocol
     {
         if ($this->client?->isConnected() === false) {
             $this->reset();
-            // Not in reset(): after a logout, any other command would then
-            // open a connection without a login.
-            $this->client = null;
         }
 
         if ($this->loggedIn) {
             return;
         }
 
-        $this->connect();
+        $this->connect(reconnect: !$this->injected);
 
         if ($this->credentials === null) {
             throw new AuthenticationException(
@@ -232,11 +233,14 @@ final class Pop3Client implements MailboxProtocol
         $needsBody = $query->wantsFullMsg() || $query->bodyTextIds() !== [];
         $needsHeader = $query->headerTextIds() !== [] || $query->wantsImapDate();
 
-        // The numbers are only valid in this session. After a new login, its
-        // closed connection makes the fetch fail.
         $connection = $this->connection;
 
         foreach ($seqIds as $seq) {
+            if (($needsBody || $needsHeader) && $this->connection !== $connection) {
+                // The message numbers are only valid in the session of $connection.
+                throw new ConnectionException('The connection was closed during the fetch.');
+            }
+
             $uid = $uidl[$seq] ?? (string) $seq;
             $data = new Pop3MessageData($uid, $seq);
 
@@ -245,13 +249,13 @@ final class Pop3Client implements MailboxProtocol
             $body = null;
 
             if ($needsBody) {
-                $raw = $this->retr($connection, $seq);
+                $raw = $this->retr($seq);
                 [$header, $body] = $this->splitMessage($raw);
             } elseif ($needsHeader) {
-                $header = $this->top($connection, $seq);
+                $header = $this->top($seq);
 
                 if ($header === null) {
-                    $raw = $this->retr($connection, $seq);
+                    $raw = $this->retr($seq);
                     [$header, $body] = $this->splitMessage($raw);
                 }
             }
@@ -380,13 +384,17 @@ final class Pop3Client implements MailboxProtocol
         return new Pop3IdSet(is_array($ids) ? $ids : [$ids], $sequence);
     }
 
-    private function connect(): void
+    /**
+     * @param bool $reconnect  Replace a closed socket? Only for login(), because
+     *                         other commands would run without a login.
+     */
+    private function connect(bool $reconnect = false): void
     {
         if ($this->connection !== null) {
             return;
         }
 
-        if ($this->client === null) {
+        if ($this->client === null || ($reconnect && !$this->client->isConnected())) {
             try {
                 $this->client = new SocketClient(
                     new SocketConnectionConfig(
@@ -630,11 +638,11 @@ final class Pop3Client implements MailboxProtocol
     /**
      * Fetch the full raw message via `RETR`.
      */
-    private function retr(Pop3Connection $connection, int $seq): string
+    private function retr(int $seq): string
     {
-        $connection->expectOkFor('RETR ' . $seq);
+        $this->connection->expectOkFor('RETR ' . $seq);
 
-        return implode("\r\n", iterator_to_array($connection->readMultiline()));
+        return implode("\r\n", iterator_to_array($this->connection->readMultiline()));
     }
 
     /**
@@ -642,16 +650,16 @@ final class Pop3Client implements MailboxProtocol
      * doesn't support `TOP` (RFC 1939 §7) or refuses this particular
      * message. The caller falls back to a full `RETR` in that case.
      */
-    private function top(Pop3Connection $connection, int $seq): ?string
+    private function top(int $seq): ?string
     {
         if (!$this->getCapability()->query('TOP')) {
             return null;
         }
 
         try {
-            $connection->expectOkFor('TOP ' . $seq . ' 0');
+            $this->connection->expectOkFor('TOP ' . $seq . ' 0');
 
-            return implode("\r\n", iterator_to_array($connection->readMultiline()));
+            return implode("\r\n", iterator_to_array($this->connection->readMultiline()));
         } catch (Pop3ProtocolException) {
             return null;
         }

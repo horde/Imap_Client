@@ -37,6 +37,7 @@ use Horde\Socket\Client\Client as SocketClient;
 use Horde\Socket\Client\ClientInterface;
 use Horde\Socket\Client\ConnectionConfig as SocketConnectionConfig;
 use Horde\Socket\Client\Exception\ConnectionException as SocketConnectionException;
+use Horde\Socket\Client\Exception\SocketException;
 use Horde\Socket\Client\SecureMode as SocketSecureMode;
 use Psr\EventDispatcher\EventDispatcherInterface;
 
@@ -56,6 +57,9 @@ use Psr\EventDispatcher\EventDispatcherInterface;
 final class ImapClient implements ImapProtocol, ImapAclAware, ImapQuotaAware, ImapMetadataAware
 {
     private ?ClientInterface $client;
+
+    /** Did the caller supply the socket? Then only the caller can replace it. */
+    private readonly bool $injected;
 
     private ?ImapConnection $connection = null;
 
@@ -99,6 +103,7 @@ final class ImapClient implements ImapProtocol, ImapAclAware, ImapQuotaAware, Im
         private readonly ?ImapCacheStore $cache = null,
     ) {
         $this->client = $client;
+        $this->injected = $client !== null;
     }
 
     /**
@@ -147,16 +152,13 @@ final class ImapClient implements ImapProtocol, ImapAclAware, ImapQuotaAware, Im
     {
         if ($this->client?->isConnected() === false) {
             $this->reset();
-            // Not in reset(): after a logout, any other command would then
-            // open a connection without a login.
-            $this->client = null;
         }
 
         if ($this->loggedIn) {
             return;
         }
 
-        $this->connect();
+        $this->connect(reconnect: !$this->injected);
 
         if ($this->loggedIn) {
             // A PREAUTH greeting (RFC 3501 §7.1.4) already authenticated
@@ -217,9 +219,10 @@ final class ImapClient implements ImapProtocol, ImapAclAware, ImapQuotaAware, Im
 
         try {
             $this->interaction->send('LOGOUT');
-        } catch (ImapProtocolException|ServerResponseException) {
+        } catch (ImapProtocolException|ServerResponseException|SocketException) {
             // The server is going away regardless; nothing more to do.
         } finally {
+            $this->cache?->flush();
             $this->reset();
         }
     }
@@ -229,7 +232,6 @@ final class ImapClient implements ImapProtocol, ImapAclAware, ImapQuotaAware, Im
      */
     private function reset(): void
     {
-        $this->cache?->flush();
         $this->client?->close();
         $this->connection = null;
         $this->tags = null;
@@ -2262,13 +2264,17 @@ final class ImapClient implements ImapProtocol, ImapAclAware, ImapQuotaAware, Im
         }
     }
 
-    private function connect(): void
+    /**
+     * @param bool $reconnect  Replace a closed socket? Only for login(), because
+     *                         other commands would run without a login.
+     */
+    private function connect(bool $reconnect = false): void
     {
         if ($this->connection !== null) {
             return;
         }
 
-        if ($this->client === null) {
+        if ($this->client === null || ($reconnect && !$this->client->isConnected())) {
             try {
                 $this->client = new SocketClient(
                     new SocketConnectionConfig(

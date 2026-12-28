@@ -94,12 +94,15 @@ class Pop3ConnectionTest extends TestCase
 
     public function testReadStatusLineRejectsUnknownIndicator(): void
     {
-        $socket = new InMemoryPop3Socket(['GARBAGE']);
+        $socket = new InMemoryPop3Socket(['* BYE Server shutting down.']);
         $connection = new Pop3Connection($socket);
 
-        $this->expectException(Pop3ProtocolException::class);
-
-        $connection->readStatusLine();
+        try {
+            $connection->readStatusLine();
+            self::fail('An IMAP response is no POP3 status line.');
+        } catch (Pop3ProtocolException) {
+            self::assertFalse($socket->isConnected());
+        }
     }
 
     public function testExpectOkReturnsOkLine(): void

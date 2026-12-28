@@ -17,7 +17,7 @@ namespace Horde\Imap\Client;
 use Generator;
 use Horde\Imap\Client\Exception\Pop3ProtocolException;
 use Horde\Socket\Client\ClientInterface;
-use Throwable;
+use Horde\Socket\Client\Exception\SocketException;
 
 /**
  * The POP3 line protocol (RFC 1939 §3, RFC 2449 §8) spoken over a
@@ -56,8 +56,8 @@ final class Pop3Connection
     {
         try {
             $this->client->write($command . "\r\n");
-        } catch (Throwable $e) {
-            // login() only replaces a closed socket.
+        } catch (SocketException $e) {
+            // Pop3Client::login() only replaces a closed socket.
             $this->client->close();
             throw $e;
         }
@@ -83,10 +83,15 @@ final class Pop3Connection
             '+OK' => Pop3ResponseKind::Ok,
             '-ERR' => Pop3ResponseKind::Error,
             '+' => Pop3ResponseKind::Continuation,
-            default => throw new Pop3ProtocolException(
-                'Error when communicating with the mail server.',
-            ),
+            default => null,
         };
+
+        if ($kind === null) {
+            // Not POP3, so login() has to reconnect. Stalwart 1.3 announces
+            // its shutdown with an IMAP response, for example.
+            $this->client->close();
+            throw new Pop3ProtocolException('Error when communicating with the mail server.');
+        }
 
         return new Pop3StatusLine($kind, $text);
     }
@@ -146,7 +151,7 @@ final class Pop3Connection
     {
         try {
             return rtrim($this->client->gets(self::LINE_BUFFER), "\r\n");
-        } catch (Throwable $e) {
+        } catch (SocketException $e) {
             // A late answer would be read as the answer to the next command.
             $this->client->close();
             throw $e;

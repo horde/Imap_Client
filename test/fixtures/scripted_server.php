@@ -12,8 +12,8 @@ declare(strict_types=1);
  * @license    http://www.horde.org/licenses/lgpl21 LGPL 2.1
  */
 
-/* Mail server that follows a script, given as JSON. It has an object for each
- * connection, with the greeting and then the answer to each expected command.
+/* Mail server that follows a script, given as JSON. It has a list for each
+ * connection: the greeting, then pairs of an expected command and its answer.
  * Closes the connection after the last answer or at an unexpected command.
  * Prints its address. */
 
@@ -23,7 +23,7 @@ echo stream_socket_get_name($server, false) . "\n";
 foreach (json_decode($argv[1], true) as $answers) {
     $client = stream_socket_accept($server, 10);
     fwrite($client, array_shift($answers) . "\r\n");
-    foreach ($answers as $command => $answer) {
+    foreach ($answers as [$command, $answer]) {
         if (!str_contains((string) fgets($client), $command)) {
             break;
         }

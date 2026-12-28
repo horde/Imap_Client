@@ -14,8 +14,10 @@ declare(strict_types=1);
 
 namespace Horde\Imap\Client;
 
+use Horde\Imap\Client\Exception\ImapProtocolException;
 use Horde\Imap\Client\Exception\ServerResponseException;
 use Horde\Socket\Client\ClientInterface;
+use Horde\Socket\Client\Exception\SocketException;
 use Throwable;
 
 /**
@@ -80,31 +82,31 @@ final class ImapConnection
             }
 
             $marker = ($segment->isBinary ? '~' : '')
-                . '{' . $segment->length() . ($nonSynchronizingLiterals ? '+' : '') . "}\r\n";
-            $this->write($buffer . $marker);
+                . '{' . $segment->length() . ($nonSynchronizingLiterals ? '+' : '') . '}';
+            $this->writeLine($buffer . $marker);
             $buffer = '';
 
             if (!$nonSynchronizingLiterals) {
                 array_push($untagged, ...$this->awaitContinuation($command));
             }
 
-            if ($segment->stream === null) {
-                $this->write($segment->bytes);
-            } else {
-                try {
-                    foreach ($segment->stream->chunks() as $chunk) {
-                        $this->client->write($chunk);
-                    }
-                } catch (Throwable $e) {
-                    // The announced literal may be incomplete. Never allow a
-                    // subsequent command to be interpreted as its payload.
-                    $this->dropConnection();
-                    throw $e;
+            try {
+                foreach ($segment->stream?->chunks() ?? [$segment->bytes] as $chunk) {
+                    $this->client->write($chunk);
                 }
+            } catch (Throwable $e) {
+                // The announced literal may be incomplete. Never allow a
+                // subsequent command to be interpreted as its payload.
+                try {
+                    $this->client->close();
+                } catch (Throwable) {
+                    // Preserve the original read/write failure.
+                }
+                throw $e;
             }
         }
 
-        $this->write($buffer . "\r\n");
+        $this->writeLine($buffer);
 
         return $untagged;
     }
@@ -141,20 +143,17 @@ final class ImapConnection
     }
 
     /**
-     * Write a bare line (no tag, no command name) such as a SASL
-     * continuation reply or its `*` cancellation (RFC 3501 §6.2.2).
+     * Write a line of a command, or a bare line (no tag, no command name)
+     * such as a SASL continuation reply or its `*` cancellation (RFC 3501
+     * §6.2.2).
      */
     public function writeLine(string $line): void
     {
-        $this->write($line . "\r\n");
-    }
-
-    private function write(string $data): void
-    {
         try {
-            $this->client->write($data);
-        } catch (Throwable $e) {
-            $this->dropConnection();
+            $this->client->write($line . "\r\n");
+        } catch (SocketException $e) {
+            // ImapClient::login() only replaces a closed socket.
+            $this->client->close();
             throw $e;
         }
     }
@@ -166,23 +165,10 @@ final class ImapConnection
     {
         try {
             return ImapResponseParser::parse($this->tokenizer->readLine());
-        } catch (Throwable $e) {
-            $this->dropConnection();
-            throw $e;
-        }
-    }
-
-    /**
-     * Close the connection after a failure. The next command or response would
-     * be mixed up with the failed one, and login() only replaces a closed
-     * socket.
-     */
-    private function dropConnection(): void
-    {
-        try {
+        } catch (SocketException|ImapProtocolException $e) {
+            // The next command would read the rest of this response.
             $this->client->close();
-        } catch (Throwable) {
-            // Preserve the original failure.
+            throw $e;
         }
     }
 }

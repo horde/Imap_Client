@@ -24,6 +24,8 @@ use Horde\Imap\Client\Pop3IdSet;
 use Horde\Imap\Client\SecureMode;
 use Horde\Sasl\Credentials\PasswordCredentials;
 use Horde\Sasl\Credentials\PlainSecret;
+use Horde\Socket\Client\Client as SocketClient;
+use Horde\Socket\Client\ConnectionConfig as SocketConnectionConfig;
 use Horde\Socket\Client\Exception\StreamException;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -38,21 +40,22 @@ use PHPUnit\Framework\TestCase;
 class ReconnectTest extends TestCase
 {
     private const IMAP_LOGIN = [
-        'greeting' => '* OK [CAPABILITY IMAP4rev1] Ready.',
-        'LOGIN' => 'A1 OK Logged in.',
-        'CAPABILITY' => "* CAPABILITY IMAP4rev1\r\nA2 OK Completed.",
+        '* OK [CAPABILITY IMAP4rev1] Ready.',
+        ['LOGIN', 'A1 OK Logged in.'],
+        ['CAPABILITY', "* CAPABILITY IMAP4rev1 LANGUAGE\r\nA2 OK Completed."],
+        ['LANGUAGE', "* LANGUAGE (de)\r\nA3 OK Completed."],
     ];
 
     private const POP3_LOGIN = [
-        'greeting' => '+OK Ready.',
-        'CAPA' => '-ERR Unknown command.',
-        'USER' => '+OK',
-        'PASS' => '+OK Logged in.',
+        '+OK Ready.',
+        ['CAPA', '-ERR Unknown command.'],
+        ['USER', '+OK'],
+        ['PASS', '+OK Logged in.'],
     ];
 
     private const SESSION = [
-        ImapClient::class => self::IMAP_LOGIN + ['NOOP' => 'A3 OK Completed.'],
-        Pop3Client::class => self::POP3_LOGIN + ['NOOP' => '+OK'],
+        ImapClient::class => [...self::IMAP_LOGIN, ['NOOP', 'A4 OK Completed.']],
+        Pop3Client::class => [...self::POP3_LOGIN, ['NOOP', '+OK']],
     ];
 
     /** @var resource */
@@ -84,19 +87,19 @@ class ReconnectTest extends TestCase
         return [
             'IMAP' => [
                 ImapClient::class,
-                self::IMAP_LOGIN + ['LOGOUT' => "* BYE\r\nA3 OK Completed."],
+                [...self::IMAP_LOGIN, ['LOGOUT', "* BYE\r\nA4 OK Completed."]],
             ],
             'POP3' => [
                 Pop3Client::class,
-                self::POP3_LOGIN + ['QUIT' => '+OK Bye.'],
+                [...self::POP3_LOGIN, ['QUIT', '+OK Bye.']],
             ],
             'POP3, only the first greeting supports APOP' => [
                 Pop3Client::class,
                 [
-                    'greeting' => '+OK Ready. <1@example.org>',
-                    'CAPA' => '-ERR Unknown command.',
-                    'APOP' => '+OK Logged in.',
-                    'QUIT' => '+OK Bye.',
+                    '+OK Ready. <1@example.org>',
+                    ['CAPA', '-ERR Unknown command.'],
+                    ['APOP', '+OK Logged in.'],
+                    ['QUIT', '+OK Bye.'],
                 ],
             ],
         ];
@@ -122,10 +125,50 @@ class ReconnectTest extends TestCase
         ];
     }
 
+    public function testImapLogoutAfterLostConnection(): void
+    {
+        $client = $this->client(ImapClient::class, [self::IMAP_LOGIN, self::SESSION[ImapClient::class]]);
+        $client->login();
+        $this->assertFails($client->noop(...));
+
+        $client->logout();
+
+        $client->login();
+        $client->noop();
+    }
+
+    #[DataProvider('lostConnectionProvider')]
+    public function testCommandAfterRefusedReconnect(string $class, array $first): void
+    {
+        $client = $this->client($class, [$first]);
+        $client->login();
+        $this->assertFails($client->noop(...));
+        // Waits until the server is gone.
+        proc_close($this->server);
+        $this->assertFails($client->login(...));
+
+        // The command must not try to connect, because it would run without a login.
+        $this->expectException(StreamException::class);
+        $this->expectExceptionMessage('Not connected');
+        $client->noop();
+    }
+
+    #[DataProvider('lostConnectionProvider')]
+    public function testInjectedSocketIsNotReplaced(string $class, array $first): void
+    {
+        $client = $this->client($class, [$first, self::SESSION[$class]], injected: true);
+        $client->login();
+        $this->assertFails($client->noop(...));
+
+        $this->expectException(StreamException::class);
+        $this->expectExceptionMessage('Not connected');
+        $client->login();
+    }
+
     #[DataProvider('failedLoginProvider')]
     public function testLoginAfterFailedLogin(string $class, string $greeting): void
     {
-        $client = $this->client($class, [['greeting' => $greeting], self::SESSION[$class]]);
+        $client = $this->client($class, [[$greeting], self::SESSION[$class]]);
 
         $this->assertFails($client->login(...));
 
@@ -161,31 +204,45 @@ class ReconnectTest extends TestCase
         return [
             'IMAP' => [
                 ImapClient::class,
-                ['greeting' => '* OK [CAPABILITY IMAP4rev1 STARTTLS] Ready.', 'STARTTLS' => 'A1 OK'],
+                ['* OK [CAPABILITY IMAP4rev1 STARTTLS] Ready.', ['STARTTLS', 'A1 OK']],
             ],
             'POP3' => [
                 Pop3Client::class,
-                ['greeting' => '+OK Ready.', 'CAPA' => "+OK\r\nSTLS\r\n.", 'STLS' => '+OK'],
+                ['+OK Ready.', ['CAPA', "+OK\r\nSTLS\r\n."], ['STLS', '+OK']],
             ],
         ];
     }
 
-    public function testPop3FetchFailsAfterNewLogin(): void
+    #[DataProvider('messageDataProvider')]
+    public function testPop3FetchFailsAfterNewLogin(Pop3FetchQuery $query, array $answers): void
     {
         $client = $this->client(Pop3Client::class, [
-            self::POP3_LOGIN + ['RETR 1' => "+OK\r\nFirst\r\n.", 'QUIT' => '+OK Bye.'],
-            self::POP3_LOGIN + ['RETR 2' => "+OK\r\nThird\r\n."],
+            [...self::POP3_LOGIN, ...$answers, ['QUIT', '+OK Bye.']],
+            self::POP3_LOGIN,
         ]);
         $client->login();
-        $messages = $client->fetch('INBOX', new Pop3IdSet([1, 2], true), (new Pop3FetchQuery())->fullMsg());
+        $messages = $client->fetch('INBOX', new Pop3IdSet([1, 2], true), $query);
         $messages->current();
 
         $client->logout();
         $client->login();
 
-        $this->expectException(StreamException::class);
-        $this->expectExceptionMessage('Not connected');
+        $this->expectException(ConnectionException::class);
         $messages->next();
+    }
+
+    public static function messageDataProvider(): array
+    {
+        return [
+            'message' => [
+                (new Pop3FetchQuery())->fullMsg(),
+                [['RETR 1', "+OK\r\nFirst\r\n."]],
+            ],
+            'header' => [
+                (new Pop3FetchQuery())->headerText(),
+                [['CAPA', "+OK\r\nTOP\r\n."], ['TOP 1', "+OK\r\nFirst\r\n\r\n."]],
+            ],
+        ];
     }
 
     private function assertFails(callable $command): void
@@ -200,10 +257,14 @@ class ReconnectTest extends TestCase
 
     /**
      * @param class-string<ImapClient|Pop3Client> $class
-     * @param list<array<string, string>> $connections
+     * @param list<list<string|array{string, string}>> $connections
      */
-    private function client(string $class, array $connections, SecureMode $secure = SecureMode::None): ImapClient|Pop3Client
-    {
+    private function client(
+        string $class,
+        array $connections,
+        SecureMode $secure = SecureMode::None,
+        bool $injected = false,
+    ): ImapClient|Pop3Client {
         if (PHP_SAPI !== 'cli') {
             $this->markTestSkipped('Runs a script with the PHP CLI.');
         }
@@ -221,13 +282,18 @@ class ReconnectTest extends TestCase
         );
         $this->assertIsResource($this->server);
 
+        $port = (int) explode(':', fgets($pipes[1]))[1];
+
         return new $class(
             new ConnectionConfig(
                 hostspec: '127.0.0.1',
-                port: (int) explode(':', fgets($pipes[1]))[1],
+                port: $port,
                 secure: $secure,
+                readTimeout: 5,
+                lang: ['de'],
             ),
             new PasswordCredentials('alice', new PlainSecret('hunter2')),
+            client: $injected ? new SocketClient(new SocketConnectionConfig('127.0.0.1', $port)) : null,
         );
     }
 }

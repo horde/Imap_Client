@@ -50,6 +50,23 @@ class ImapConnectionTest extends TestCase
         $connection->sendCommand(new ImapCommand('A1', 'NOOP'));
     }
 
+    public function testFailedLiteralWriteClosesConnection(): void
+    {
+        $socket = $this->createMock(ClientInterface::class);
+        $socket->method('write')->willReturnCallback(static function (string $data): void {
+            if ($data === "multi\r\nline") {
+                throw new StreamException('Broken pipe');
+            }
+        });
+        $socket->expects(self::once())->method('close');
+        $connection = new ImapConnection($socket);
+        $command = new ImapCommand('A1', 'LOGIN', [new ImapWireString("multi\r\nline")]);
+
+        $this->expectException(StreamException::class);
+
+        $connection->sendCommand($command, nonSynchronizingLiterals: true);
+    }
+
     public function testBrokenResponseClosesConnection(): void
     {
         $socket = InMemoryImapSocket::fromParts(InMemoryImapSocket::line(''));

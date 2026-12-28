@@ -25,6 +25,8 @@ final class InMemoryPop3Socket implements ClientInterface
     /** @var list<string> */
     public array $written = [];
 
+    public bool $closed = false;
+
     /**
      * @param list<string> $lines Lines to hand back from `gets()`, in
      *                            order, each without a trailing CRLF (it
@@ -37,7 +39,7 @@ final class InMemoryPop3Socket implements ClientInterface
 
     public function isConnected(): bool
     {
-        return true;
+        return !$this->closed;
     }
 
     public function isSecure(): bool
@@ -60,7 +62,10 @@ final class InMemoryPop3Socket implements ClientInterface
         return true;
     }
 
-    public function close(): void {}
+    public function close(): void
+    {
+        $this->closed = true;
+    }
 
     public function getStatus(): StreamStatus
     {
