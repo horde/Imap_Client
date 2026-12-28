@@ -29,6 +29,7 @@ use Horde\Sasl\Credentials\PlainSecret;
 use Horde\Sasl\Negotiation\SaslPolicy;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\RequiresPhp;
 use PHPUnit\Framework\TestCase;
 use stdClass;
 
@@ -157,6 +158,32 @@ class Pop3ClientTest extends TestCase
         $this->expectException(AuthenticationException::class);
 
         $client->login();
+    }
+
+    #[RequiresPhp('>= 8.2')]
+    public function testRefusedPasswordIsNotInStackTrace(): void
+    {
+        $socket = new InMemoryPop3Socket([
+            '+OK POP3 ready',
+            '+OK',
+            'UIDL',
+            '.',
+            '+OK',
+            '-ERR [AUTH] Authentication failed',
+        ]);
+        $client = $this->client($socket, $this->credentials('alice', 'hunter2'));
+        ini_set('zend.exception_ignore_args', '0');
+        ini_set('zend.exception_string_param_max_len', '15');
+
+        try {
+            $client->login();
+            self::fail('The server refused the login.');
+        } catch (AuthenticationException $e) {
+            self::assertStringNotContainsString('hunter2', (string) $e);
+        } finally {
+            ini_restore('zend.exception_ignore_args');
+            ini_restore('zend.exception_string_param_max_len');
+        }
     }
 
     /**
