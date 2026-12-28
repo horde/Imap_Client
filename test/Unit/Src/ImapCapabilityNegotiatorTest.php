@@ -111,6 +111,45 @@ class ImapCapabilityNegotiatorTest extends TestCase
         self::assertSame([], $enabled);
     }
 
+    public function testNegotiateLanguageReturnsSelectedLanguage(): void
+    {
+        [$negotiator, $socket] = $this->negotiator(
+            '* LANGUAGE (de)',
+            'A1 OK LANGUAGE completed.',
+        );
+        $capability = new ImapCapability();
+        $capability->add('LANGUAGE');
+
+        $language = $negotiator->negotiateLanguage($capability, ['de', 'en']);
+
+        self::assertSame('de', $language);
+        self::assertSame(['A1 LANGUAGE de en'], $socket->written);
+    }
+
+    public function testNegotiateLanguageIgnoresNoResponse(): void
+    {
+        [$negotiator, $socket] = $this->negotiator(
+            'A1 NO Unsupported language.',
+        );
+        $capability = new ImapCapability();
+        $capability->add('LANGUAGE');
+
+        self::assertNull($negotiator->negotiateLanguage($capability, ['de']));
+        self::assertSame(['A1 LANGUAGE de'], $socket->written);
+    }
+
+    public function testNegotiateLanguageIgnoresBadResponse(): void
+    {
+        [$negotiator, $socket] = $this->negotiator(
+            'A1 BAD Invalid language argument.',
+        );
+        $capability = new ImapCapability();
+        $capability->add('LANGUAGE');
+
+        self::assertNull($negotiator->negotiateLanguage($capability, ['de']));
+        self::assertSame(['A1 LANGUAGE de'], $socket->written);
+    }
+
     public function testNegotiateRev2EnablesImap4Rev2WhenOffered(): void
     {
         [$negotiator] = $this->negotiator(
