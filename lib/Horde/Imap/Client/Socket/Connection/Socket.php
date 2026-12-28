@@ -59,7 +59,7 @@ class Horde_Imap_Client_Socket_Connection_Socket extends Horde_Imap_Client_Socke
 
             $this->client_debug = true;
 
-            if (fwrite($this->_stream, $buffer . $data . ($eol ? "\r\n" : '')) === false) {
+            if (@fwrite($this->_stream, $buffer . $data . ($eol ? "\r\n" : '')) === false) {
                 throw new Horde_Imap_Client_Exception(
                     Horde_Imap_Client_Translation::r("Server write error."),
                     Horde_Imap_Client_Exception::SERVER_WRITEERROR
@@ -97,7 +97,7 @@ class Horde_Imap_Client_Socket_Connection_Socket extends Horde_Imap_Client_Socke
             $success = true;
             while (!feof($data)) {
                 if ((($read_data = fread($data, 8192)) === false)
-                    || (fwrite($this->_stream, $read_data) === false)) {
+                    || (@fwrite($this->_stream, $read_data) === false)) {
                     $success = false;
                     break;
                 }
@@ -153,7 +153,7 @@ class Horde_Imap_Client_Socket_Connection_Socket extends Horde_Imap_Client_Socke
             if (is_null($literal_len)) {
                 $buffer = '';
 
-                while (($in = fgets($this->_stream)) !== false) {
+                while (($in = @fgets($this->_stream)) !== false) {
                     $got_data = true;
 
                     if (substr($in, -1) === "\n") {
@@ -187,7 +187,7 @@ class Horde_Imap_Client_Socket_Connection_Socket extends Horde_Imap_Client_Socke
                 stream_set_blocking($this->_stream, false);
 
                 while (($literal_len > 0) && !feof($this->_stream)) {
-                    $in = fread($this->_stream, min($literal_len, 8192));
+                    $in = @fread($this->_stream, min($literal_len, 8192));
 
                     if (empty($in)) {
                         if (! isset($read_start)) {

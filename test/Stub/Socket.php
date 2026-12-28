@@ -57,6 +57,16 @@ class Socket extends Horde_Imap_Client_Socket
         return new Horde_Imap_Client_Data_Thread($this->doServerResponse($this->_pipeline(), $data)->data['threadparse'], 'uid');
     }
 
+    public function hasConnection(): bool
+    {
+        return !is_null($this->_connection);
+    }
+
+    public function tryLogin(string $method)
+    {
+        return $this->_tryLogin($method);
+    }
+
     public function parseNamespace($data)
     {
         return $this->doServerResponse($this->_pipeline(), $data)->data['namespace'];
