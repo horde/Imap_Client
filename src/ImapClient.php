@@ -1007,7 +1007,7 @@ final class ImapClient implements ImapProtocol, ImapAclAware, ImapQuotaAware, Im
      *
      * Without UIDPLUS (RFC 4315) the server can only remove all flagged
      * messages. The ones that are not in `ids` then lose their flag until
-     * the `EXPUNGE` is done.
+     * the `EXPUNGE` is done, or for good if the connection breaks before that.
      *
      * With `delete: true` the requested `ids` are flagged `\Deleted`
      * first. With `list: true` the expunged messages are collected and
@@ -1060,15 +1060,15 @@ final class ImapClient implements ImapProtocol, ImapAclAware, ImapQuotaAware, Im
             } else {
                 $result = $this->interaction->send('EXPUNGE');
             }
+
+            // Drop expunged messages from the cache. VANISHED (QRESYNC) always
+            // gives UIDs; a UID EXPUNGE targeted a known UID set; a plain
+            // EXPUNGE reports sequence numbers, which are not cache keys, so a
+            // full-mailbox EXPUNGE conservatively drops the mailbox cache.
+            $this->invalidateExpunged($mailbox, $ids, $uidExpunge, $result->untagged);
         } finally {
             $this->store($mailbox, ['ids' => $keep, 'add' => [SystemFlag::Deleted]]);
         }
-
-        // Drop expunged messages from the cache. VANISHED (QRESYNC) always
-        // gives UIDs; a UID EXPUNGE targeted a known UID set; a plain
-        // EXPUNGE reports sequence numbers, which are not cache keys, so a
-        // full-mailbox EXPUNGE conservatively drops the mailbox cache.
-        $this->invalidateExpunged($mailbox, $ids, $uidExpunge, $result->untagged);
 
         // Signal external listeners such as an application-level
         // search-result cache with the removed set, independent of the

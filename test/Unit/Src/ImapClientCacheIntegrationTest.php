@@ -15,6 +15,7 @@ declare(strict_types=1);
 namespace Horde\Imap\Client\Test\Unit\Src;
 
 use Horde\Imap\Client\ConnectionConfig;
+use Horde\Imap\Client\Exception\ServerResponseException;
 use Horde\Imap\Client\ImapCacheStore;
 use Horde\Imap\Client\ImapClient;
 use Horde\Imap\Client\ImapFetchQuery;
@@ -88,6 +89,36 @@ class ImapClientCacheIntegrationTest extends TestCase
         self::assertCount(2, $second);
         self::assertSame(100, $second[5]->getSize());
         self::assertSame(200, $second[7]->getSize());
+    }
+
+    public function testExpungeDropsCacheIfRestoringFlagsFails(): void
+    {
+        $socket = $this->socket(
+            '* OK [CAPABILITY IMAP4rev1] Server ready.',
+            '* OK [UIDVALIDITY 42] .',
+            'A1 OK [READ-WRITE] SELECT completed.',
+            '* 1 FETCH (UID 5 RFC822.SIZE 100)',
+            'A2 OK FETCH completed.',
+            '* SEARCH 7',
+            'A3 OK SEARCH completed.',
+            'A4 OK STORE completed.',
+            '* 1 EXPUNGE',
+            'A5 OK EXPUNGE completed.',
+            'A6 NO STORE failed.',
+            'A7 OK FETCH completed.',
+        );
+        $client = $this->client($socket, $this->cache(new ArrayCache()));
+        $client->openMailbox('INBOX', OpenMode::ReadWrite);
+        $ids = new ImapIdSet([5], false);
+        $query = (new ImapFetchQuery())->size();
+        iterator_to_array($client->fetch('INBOX', $ids, $query));
+
+        try {
+            $client->expunge('INBOX', ['ids' => $ids]);
+            self::fail('The rejected STORE must be reported.');
+        } catch (ServerResponseException) {
+            self::assertCount(0, iterator_to_array($client->fetch('INBOX', $ids, $query)));
+        }
     }
 
     public function testPartialCacheHitFetchesOnlyMissingUids(): void
