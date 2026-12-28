@@ -79,19 +79,20 @@ final class Pop3Connection
         $indicator = $parts[0];
         $text = $parts[1] ?? '';
 
+        if ($indicator === '*') {
+            // Stalwart 1.3 announces its shutdown with the IMAP response
+            // "* BYE". Pop3Client::login() only replaces a closed socket.
+            $this->client->close();
+        }
+
         $kind = match ($indicator) {
             '+OK' => Pop3ResponseKind::Ok,
             '-ERR' => Pop3ResponseKind::Error,
             '+' => Pop3ResponseKind::Continuation,
-            default => null,
+            default => throw new Pop3ProtocolException(
+                'Error when communicating with the mail server.',
+            ),
         };
-
-        if ($kind === null) {
-            // Not POP3, so login() has to reconnect. Stalwart 1.3 announces
-            // its shutdown with an IMAP response, for example.
-            $this->client->close();
-            throw new Pop3ProtocolException('Error when communicating with the mail server.');
-        }
 
         return new Pop3StatusLine($kind, $text);
     }

@@ -142,6 +142,17 @@ class Pop3ClientTest extends TestCase
         ], $socket->written);
     }
 
+    public function testLoginAfterInvalidAnswerToCapa(): void
+    {
+        $socket = new InMemoryPop3Socket(['+OK POP3 ready', 'ERR unknown command', '+OK', '+OK']);
+        $client = $this->client($socket, $this->credentials('alice', 'hunter2'));
+
+        $client->login();
+
+        self::assertSame(['CAPA', 'USER alice', 'PASS hunter2'], $socket->written);
+        self::assertTrue($socket->isConnected());
+    }
+
     public function testLoginUsesApopWhenTimestampPresentAndNoSaslOffered(): void
     {
         $socket = new InMemoryPop3Socket([

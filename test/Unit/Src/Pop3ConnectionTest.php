@@ -94,6 +94,16 @@ class Pop3ConnectionTest extends TestCase
 
     public function testReadStatusLineRejectsUnknownIndicator(): void
     {
+        $socket = new InMemoryPop3Socket(['GARBAGE']);
+        $connection = new Pop3Connection($socket);
+
+        $this->expectException(Pop3ProtocolException::class);
+
+        $connection->readStatusLine();
+    }
+
+    public function testShutdownOfStalwartClosesConnection(): void
+    {
         $socket = new InMemoryPop3Socket(['* BYE Server shutting down.']);
         $connection = new Pop3Connection($socket);
 
