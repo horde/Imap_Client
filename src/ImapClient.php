@@ -69,8 +69,6 @@ final class ImapClient implements ImapProtocol, ImapAclAware, ImapQuotaAware, Im
 
     private bool $capabilityFetched = false;
 
-    private ?SaslAuthenticator $authenticator = null;
-
     private bool $loggedIn = false;
 
     private ?string $selectedMailbox = null;
@@ -145,6 +143,13 @@ final class ImapClient implements ImapProtocol, ImapAclAware, ImapQuotaAware, Im
 
     public function login(): void
     {
+        if ($this->client?->isConnected() === false) {
+            $this->reset();
+            // Not in reset(): after a logout, any other command would then
+            // open a connection without a login.
+            $this->client = null;
+        }
+
         if ($this->loggedIn) {
             return;
         }
@@ -212,20 +217,28 @@ final class ImapClient implements ImapProtocol, ImapAclAware, ImapQuotaAware, Im
         } catch (ImapProtocolException|ServerResponseException) {
             // The server is going away regardless; nothing more to do.
         } finally {
-            $this->cache?->flush();
-            $this->client?->close();
-            $this->connection = null;
-            $this->tags = null;
-            $this->interaction = null;
-            $this->negotiator = null;
-            $this->capability = null;
-            $this->capabilityFetched = false;
-            $this->loggedIn = false;
-            $this->selectedMailbox = null;
-            $this->selectedReadWrite = false;
-            $this->selectedUidValidity = 0;
-            $this->selectedHighestModSeq = 0;
+            $this->reset();
         }
+    }
+
+    /**
+     * Close the connection and forget its session.
+     */
+    private function reset(): void
+    {
+        $this->cache?->flush();
+        $this->client?->close();
+        $this->connection = null;
+        $this->tags = null;
+        $this->interaction = null;
+        $this->negotiator = null;
+        $this->capability = null;
+        $this->capabilityFetched = false;
+        $this->loggedIn = false;
+        $this->selectedMailbox = null;
+        $this->selectedReadWrite = false;
+        $this->selectedUidValidity = 0;
+        $this->selectedHighestModSeq = 0;
     }
 
     public function noop(): void
@@ -2194,14 +2207,14 @@ final class ImapClient implements ImapProtocol, ImapAclAware, ImapQuotaAware, Im
         // connection.
         $channel = new ImapAuthChannel($this->connection, $this->tags);
 
-        $this->authenticator ??= new SaslAuthenticator(
+        $authenticator = new SaslAuthenticator(
             $this->config,
             $this->credentials,
             new SocketChannelBindingProvider($this->client),
             $this->dispatcher,
         );
 
-        $this->authenticator->authenticate(
+        $authenticator->authenticate(
             $channel,
             $authMechanisms,
             $this->client->isSecure(),
@@ -2255,6 +2268,7 @@ final class ImapClient implements ImapProtocol, ImapAclAware, ImapQuotaAware, Im
         $greeting = $connection->readResponse();
 
         if ($greeting->isBye() || !$greeting->isUntagged() || $greeting->status === null) {
+            $this->client->close();
             throw new ConnectionException(
                 'Unexpected server greeting: ' . ($greeting->text !== '' ? $greeting->text : '(none)')
             );
@@ -2296,6 +2310,7 @@ final class ImapClient implements ImapProtocol, ImapAclAware, ImapQuotaAware, Im
         $this->interaction->send('STARTTLS');
 
         if (!$this->client->startTls()) {
+            $this->client->close();
             throw new ConnectionException('Could not open secure connection to the IMAP server.');
         }
 

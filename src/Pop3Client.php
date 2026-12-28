@@ -56,8 +56,6 @@ final class Pop3Client implements MailboxProtocol
 
     private ?Pop3Connection $connection = null;
 
-    private ?SaslAuthenticator $authenticator = null;
-
     private ?Pop3Capability $capability = null;
 
     private bool $loggedIn = false;
@@ -86,6 +84,13 @@ final class Pop3Client implements MailboxProtocol
 
     public function login(): void
     {
+        if ($this->client?->isConnected() === false) {
+            $this->reset();
+            // Not in reset(): after a logout, any other command would then
+            // open a connection without a login.
+            $this->client = null;
+        }
+
         if ($this->loggedIn) {
             return;
         }
@@ -143,12 +148,21 @@ final class Pop3Client implements MailboxProtocol
         } catch (Pop3ProtocolException) {
             // The server is going away regardless. Nothing more to do.
         } finally {
-            $this->client?->close();
-            $this->connection = null;
-            $this->capability = null;
-            $this->loggedIn = false;
-            $this->deletedSeqIds = [];
+            $this->reset();
         }
+    }
+
+    /**
+     * Close the connection and forget its session.
+     */
+    private function reset(): void
+    {
+        $this->client?->close();
+        $this->connection = null;
+        $this->capability = null;
+        $this->loggedIn = false;
+        $this->apopTimestamp = null;
+        $this->deletedSeqIds = [];
     }
 
     public function noop(): void
@@ -218,6 +232,10 @@ final class Pop3Client implements MailboxProtocol
         $needsBody = $query->wantsFullMsg() || $query->bodyTextIds() !== [];
         $needsHeader = $query->headerTextIds() !== [] || $query->wantsImapDate();
 
+        // The numbers are only valid in this session. After a new login, its
+        // closed connection makes the fetch fail.
+        $connection = $this->connection;
+
         foreach ($seqIds as $seq) {
             $uid = $uidl[$seq] ?? (string) $seq;
             $data = new Pop3MessageData($uid, $seq);
@@ -227,13 +245,13 @@ final class Pop3Client implements MailboxProtocol
             $body = null;
 
             if ($needsBody) {
-                $raw = $this->retr($seq);
+                $raw = $this->retr($connection, $seq);
                 [$header, $body] = $this->splitMessage($raw);
             } elseif ($needsHeader) {
-                $header = $this->top($seq);
+                $header = $this->top($connection, $seq);
 
                 if ($header === null) {
-                    $raw = $this->retr($seq);
+                    $raw = $this->retr($connection, $seq);
                     [$header, $body] = $this->splitMessage($raw);
                 }
             }
@@ -387,7 +405,13 @@ final class Pop3Client implements MailboxProtocol
         }
 
         $connection = new Pop3Connection($this->client);
-        $greeting = $connection->expectOk();
+
+        try {
+            $greeting = $connection->expectOk();
+        } catch (Pop3ProtocolException $e) {
+            $this->client->close();
+            throw $e;
+        }
 
         if (preg_match('/<.+@.+>/U', $greeting->text, $matches) === 1) {
             $this->apopTimestamp = $matches[0];
@@ -437,6 +461,7 @@ final class Pop3Client implements MailboxProtocol
         $this->connection->expectOk();
 
         if (!$this->client->startTls()) {
+            $this->client->close();
             throw new ConnectionException('Could not open secure connection to the POP3 server.');
         }
 
@@ -452,14 +477,14 @@ final class Pop3Client implements MailboxProtocol
     {
         $channel = new Pop3AuthChannel($this->connection);
 
-        $this->authenticator ??= new SaslAuthenticator(
+        $authenticator = new SaslAuthenticator(
             $this->config,
             $this->credentials,
             new SocketChannelBindingProvider($this->client),
             $this->dispatcher,
         );
 
-        $this->authenticator->authenticate(
+        $authenticator->authenticate(
             $channel,
             $saslMechanisms,
             $this->client->isSecure(),
@@ -605,11 +630,11 @@ final class Pop3Client implements MailboxProtocol
     /**
      * Fetch the full raw message via `RETR`.
      */
-    private function retr(int $seq): string
+    private function retr(Pop3Connection $connection, int $seq): string
     {
-        $this->connection->expectOkFor('RETR ' . $seq);
+        $connection->expectOkFor('RETR ' . $seq);
 
-        return implode("\r\n", iterator_to_array($this->connection->readMultiline()));
+        return implode("\r\n", iterator_to_array($connection->readMultiline()));
     }
 
     /**
@@ -617,16 +642,16 @@ final class Pop3Client implements MailboxProtocol
      * doesn't support `TOP` (RFC 1939 §7) or refuses this particular
      * message. The caller falls back to a full `RETR` in that case.
      */
-    private function top(int $seq): ?string
+    private function top(Pop3Connection $connection, int $seq): ?string
     {
         if (!$this->getCapability()->query('TOP')) {
             return null;
         }
 
         try {
-            $this->connection->expectOkFor('TOP ' . $seq . ' 0');
+            $connection->expectOkFor('TOP ' . $seq . ' 0');
 
-            return implode("\r\n", iterator_to_array($this->connection->readMultiline()));
+            return implode("\r\n", iterator_to_array($connection->readMultiline()));
         } catch (Pop3ProtocolException) {
             return null;
         }

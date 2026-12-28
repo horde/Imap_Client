@@ -17,6 +17,8 @@ namespace Horde\Imap\Client\Test\Unit\Src;
 use Horde\Imap\Client\Exception\Pop3ProtocolException;
 use Horde\Imap\Client\Pop3Connection;
 use Horde\Imap\Client\Pop3ResponseKind;
+use Horde\Socket\Client\ClientInterface;
+use Horde\Socket\Client\Exception\StreamException;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\TestCase;
 
@@ -31,6 +33,18 @@ class Pop3ConnectionTest extends TestCase
         $connection->sendLine('NOOP');
 
         self::assertSame(['NOOP'], $socket->written);
+    }
+
+    public function testFailedWriteClosesConnection(): void
+    {
+        $socket = $this->createMock(ClientInterface::class);
+        $socket->method('write')->willThrowException(new StreamException('Broken pipe'));
+        $socket->expects(self::once())->method('close');
+        $connection = new Pop3Connection($socket);
+
+        $this->expectException(StreamException::class);
+
+        $connection->sendLine('NOOP');
     }
 
     public function testReadStatusLineParsesOk(): void

@@ -17,6 +17,7 @@ namespace Horde\Imap\Client;
 use Generator;
 use Horde\Imap\Client\Exception\Pop3ProtocolException;
 use Horde\Socket\Client\ClientInterface;
+use Throwable;
 
 /**
  * The POP3 line protocol (RFC 1939 §3, RFC 2449 §8) spoken over a
@@ -53,7 +54,13 @@ final class Pop3Connection
      */
     public function sendLine(string $command): void
     {
-        $this->client->write($command . "\r\n");
+        try {
+            $this->client->write($command . "\r\n");
+        } catch (Throwable $e) {
+            // login() only replaces a closed socket.
+            $this->client->close();
+            throw $e;
+        }
     }
 
     /**
@@ -67,7 +74,7 @@ final class Pop3Connection
      */
     public function readStatusLine(): Pop3StatusLine
     {
-        $raw = rtrim($this->client->gets(self::LINE_BUFFER), "\r\n");
+        $raw = $this->readLine();
         $parts = explode(' ', $raw, 2);
         $indicator = $parts[0];
         $text = $parts[1] ?? '';
@@ -125,13 +132,24 @@ final class Pop3Connection
     public function readMultiline(): Generator
     {
         while (true) {
-            $raw = rtrim($this->client->gets(self::LINE_BUFFER), "\r\n");
+            $raw = $this->readLine();
 
             if ($raw === '.') {
                 return;
             }
 
             yield str_starts_with($raw, '..') ? substr($raw, 1) : $raw;
+        }
+    }
+
+    private function readLine(): string
+    {
+        try {
+            return rtrim($this->client->gets(self::LINE_BUFFER), "\r\n");
+        } catch (Throwable $e) {
+            // A late answer would be read as the answer to the next command.
+            $this->client->close();
+            throw $e;
         }
     }
 }

@@ -81,7 +81,7 @@ final class ImapConnection
 
             $marker = ($segment->isBinary ? '~' : '')
                 . '{' . $segment->length() . ($nonSynchronizingLiterals ? '+' : '') . "}\r\n";
-            $this->client->write($buffer . $marker);
+            $this->write($buffer . $marker);
             $buffer = '';
 
             if (!$nonSynchronizingLiterals) {
@@ -89,7 +89,7 @@ final class ImapConnection
             }
 
             if ($segment->stream === null) {
-                $this->client->write($segment->bytes);
+                $this->write($segment->bytes);
             } else {
                 try {
                     foreach ($segment->stream->chunks() as $chunk) {
@@ -98,17 +98,13 @@ final class ImapConnection
                 } catch (Throwable $e) {
                     // The announced literal may be incomplete. Never allow a
                     // subsequent command to be interpreted as its payload.
-                    try {
-                        $this->client->close();
-                    } catch (Throwable) {
-                        // Preserve the original read/write failure.
-                    }
+                    $this->dropConnection();
                     throw $e;
                 }
             }
         }
 
-        $this->client->write($buffer . "\r\n");
+        $this->write($buffer . "\r\n");
 
         return $untagged;
     }
@@ -150,7 +146,17 @@ final class ImapConnection
      */
     public function writeLine(string $line): void
     {
-        $this->client->write($line . "\r\n");
+        $this->write($line . "\r\n");
+    }
+
+    private function write(string $data): void
+    {
+        try {
+            $this->client->write($data);
+        } catch (Throwable $e) {
+            $this->dropConnection();
+            throw $e;
+        }
     }
 
     /**
@@ -158,6 +164,25 @@ final class ImapConnection
      */
     public function readResponse(): ImapResponse
     {
-        return ImapResponseParser::parse($this->tokenizer->readLine());
+        try {
+            return ImapResponseParser::parse($this->tokenizer->readLine());
+        } catch (Throwable $e) {
+            $this->dropConnection();
+            throw $e;
+        }
+    }
+
+    /**
+     * Close the connection after a failure. The next command or response would
+     * be mixed up with the failed one, and login() only replaces a closed
+     * socket.
+     */
+    private function dropConnection(): void
+    {
+        try {
+            $this->client->close();
+        } catch (Throwable) {
+            // Preserve the original failure.
+        }
     }
 }
