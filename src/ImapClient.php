@@ -71,6 +71,8 @@ final class ImapClient implements ImapProtocol, ImapAclAware, ImapQuotaAware, Im
 
     private bool $loggedIn = false;
 
+    private bool $languageNegotiated = false;
+
     private ?string $selectedMailbox = null;
 
     private bool $selectedReadWrite = false;
@@ -160,6 +162,7 @@ final class ImapClient implements ImapProtocol, ImapAclAware, ImapQuotaAware, Im
             // A PREAUTH greeting (RFC 3501 §7.1.4) already authenticated
             // this connection out-of-band (e.g. by TLS client certificate,
             // or IP allowlisting). There is nothing left for login() to do.
+            $this->negotiateLanguage();
             return;
         }
 
@@ -235,6 +238,7 @@ final class ImapClient implements ImapProtocol, ImapAclAware, ImapQuotaAware, Im
         $this->capability = null;
         $this->capabilityFetched = false;
         $this->loggedIn = false;
+        $this->languageNegotiated = false;
         $this->selectedMailbox = null;
         $this->selectedReadWrite = false;
         $this->selectedUidValidity = 0;
@@ -2192,9 +2196,27 @@ final class ImapClient implements ImapProtocol, ImapAclAware, ImapQuotaAware, Im
         $this->capabilityFetched = false;
 
         $capability = $this->getCapability();
+        $this->negotiateLanguage($capability);
         // ENABLE is only valid once authenticated (RFC 5161 §3.1) so
         // rev2/UTF8=ACCEPT negotiation has to happen here.
         $this->negotiator->negotiateRev2($capability);
+    }
+
+    private function negotiateLanguage(?ImapCapability $capability = null): void
+    {
+        if ($this->languageNegotiated || $this->config->lang === []) {
+            return;
+        }
+
+        $capability ??= $this->getCapability();
+        if (!$capability->query('LANGUAGE')) {
+            $this->languageNegotiated = true;
+
+            return;
+        }
+
+        $this->negotiator->negotiateLanguage($capability, $this->config->lang);
+        $this->languageNegotiated = true;
     }
 
     /**
