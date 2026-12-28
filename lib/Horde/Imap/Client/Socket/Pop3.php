@@ -289,6 +289,9 @@ class Horde_Imap_Client_Socket_Pop3 extends Horde_Imap_Client_Base
 
                 return true;
             } catch (Horde_Imap_Client_Exception $e) {
+                if ($e->getCode() == $e::LOGIN_SERVER_VERIFICATION_FAILED) {
+                    throw $e;
+                }
                 if (!empty($this->_init['authmethod'])
                     && ($e->getCode() != $e::LOGIN_UNAVAILABLE)
                     && ($e->getCode() != $e::POP3_TEMP_ERROR)) {
@@ -371,20 +374,26 @@ class Horde_Imap_Client_Socket_Pop3 extends Horde_Imap_Client_Base
             case 'DIGEST-MD5':
                 // RFC 2831; Obsoleted by RFC 6331
                 $challenge = $this->_sendLine('AUTH DIGEST-MD5');
-                $response = base64_encode(new Horde_Imap_Client_Auth_DigestMD5(
+                $digest = new Horde_Imap_Client_Auth_DigestMD5(
                     $username,
                     $password,
                     base64_decode(substr($challenge['resp'], 2)),
                     $this->getParam('hostspec'),
                     'pop3'
-                ));
-                $sresponse = $this->_sendLine($response, [
+                );
+                $sresponse = $this->_sendLine(base64_encode($digest), [
                     'debug' => sprintf('[AUTH Response (username: %s)]', $username),
                 ]);
-                if (stripos(base64_decode(substr($sresponse['resp'], 2)), 'rspauth=') === false) {
+                if (!$digest->parseServerFinalMessage(base64_decode(substr($sresponse['resp'], 2)))) {
+                    /* This means authentication passed, according to the
+                     * server, but the server signature is incorrect.
+                     * This indicates that server verification has failed.
+                     * Immediately disconnect from the server, since this
+                     * is a possible security issue. */
+                    $this->logout();
                     throw new Horde_Imap_Client_Exception(
-                        Horde_Imap_Client_Translation::r("Unexpected response from server when authenticating."),
-                        Horde_Imap_Client_Exception::SERVER_CONNECT
+                        Horde_Imap_Client_Translation::r("Server failed verification check."),
+                        Horde_Imap_Client_Exception::LOGIN_SERVER_VERIFICATION_FAILED
                     );
                 }
 

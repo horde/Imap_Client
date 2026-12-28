@@ -46,6 +46,11 @@ class AuthTest extends TestCase
             $c['expected'],
             $ob->response
         );
+        $this->assertTrue($ob->parseServerFinalMessage($c['final']));
+        $this->assertTrue($ob->parseServerFinalMessage('rspauth="' . substr($c['final'], 8) . '"'));
+        $this->assertFalse($ob->parseServerFinalMessage('rspauth=' . $c['expected']));
+        $this->assertFalse($ob->parseServerFinalMessage('rspauth=wrong'));
+        $this->assertFalse($ob->parseServerFinalMessage('not-a-digest'));
     }
 
     public static function digestMd5Provider()
@@ -61,6 +66,7 @@ class AuthTest extends TestCase
                     'service' => 'imap',
                     'cnonce' => 'OA6MHXh6VqTrRk',
                     'expected' => 'd388dad90d4bbd760a152321f2143af7',
+                    'final' => 'rspauth=ea40f60335c427b5527b84dbabcdfffd',
                 ],
             ],
         ];
@@ -107,6 +113,24 @@ class AuthTest extends TestCase
                     's2' => 'v=rmF9pqV8S7suAoZWja4dJRkFsKQ=',
                 ],
             ],
+        ];
+    }
+
+    #[DataProvider('invalidIterationCountProvider')]
+    public function testScramRejectsInvalidIterationCount($count): void
+    {
+        $ob = new Scram('user', 'pencil');
+        $ob->setNonce('nonce');
+
+        $this->assertFalse($ob->parseServerFirstMessage('r=nonce,s=c2FsdA==,i=' . $count));
+    }
+
+    public static function invalidIterationCountProvider(): array
+    {
+        return [
+            ['0'],
+            ['x'],
+            ['2000001'],
         ];
     }
 

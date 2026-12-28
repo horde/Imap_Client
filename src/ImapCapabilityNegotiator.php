@@ -14,6 +14,8 @@ declare(strict_types=1);
 
 namespace Horde\Imap\Client;
 
+use Horde\Imap\Client\Exception\ServerResponseException;
+
 /**
  * Drives `CAPABILITY` and `ENABLE` (RFC 5161) over an
  * {@see ImapInteraction} and decides whether to switch the connection
@@ -91,6 +93,51 @@ final class ImapCapabilityNegotiator
         }
 
         return $enabled;
+    }
+
+    /**
+     * Request the preferred response language (RFC 5255 §3.2)
+     *
+     * The server may reject the request with `NO` or `BAD`.
+     * It continues using its previous language and subsequent commands continue.
+     *
+     * @param list<string> $languages
+     *
+     * @return string|null The language selected by the server or null if not stated.
+     */
+    public function negotiateLanguage(ImapCapability $capability, array $languages): ?string
+    {
+        if ($languages === [] || !$capability->query('LANGUAGE')) {
+            return null;
+        }
+
+        try {
+            $result = $this->interaction->send('LANGUAGE', $languages);
+        } catch (ServerResponseException $e) {
+            if ($e->command !== 'LANGUAGE') {
+                throw $e;
+            }
+
+            return null;
+        }
+
+        foreach ($result->untagged as $response) {
+            if (
+                !$response->isUntagged()
+                || count($response->data) !== 2
+                || !is_string($response->data[0])
+                || strtoupper($response->data[0]) !== 'LANGUAGE'
+                || !is_array($response->data[1])
+                || count($response->data[1]) !== 1
+                || !is_string($response->data[1][0])
+            ) {
+                continue;
+            }
+
+            return $response->data[1][0];
+        }
+
+        return null;
     }
 
     /**

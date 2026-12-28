@@ -14,7 +14,6 @@ declare(strict_types=1);
 
 namespace Horde\Imap\Client\Test\Unit;
 
-use Horde\Imap\Client\Test\Stub\StreamConnection;
 use Horde_Imap_Client_Exception;
 use Horde_Imap_Client_Socket_Connection_Pop3;
 use PHPUnit\Framework\Attributes\CoversNothing;
@@ -32,11 +31,14 @@ class SocketPop3Test extends TestCase
     {
         $stream = fopen('php://memory', 'w+');
         $connection = new class ($stream) extends Horde_Imap_Client_Socket_Connection_Pop3 {
-            use StreamConnection;
+            public function __construct($stream)
+            {
+                $this->_stream = $stream;
+            }
         };
 
         try {
-            $connection->write($command);
+            $connection->write($command, false);
             $this->fail('write() must reject the command.');
         } catch (Horde_Imap_Client_Exception $e) {
             $this->assertSame('', stream_get_contents($stream, -1, 0));

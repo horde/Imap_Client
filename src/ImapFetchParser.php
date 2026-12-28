@@ -86,6 +86,14 @@ final class ImapFetchParser
             }
 
             if (self::isUnterminatedSection($name)) {
+                // Only a list of header fields splits a name. Ignore other
+                // sections without their closing bracket.
+                if (stripos($name, 'HEADER.FIELDS') === false) {
+                    $i += 2;
+
+                    continue;
+                }
+
                 [$name, $i] = self::reassembleSectionKey($items, $i, $count);
             }
 
@@ -96,13 +104,11 @@ final class ImapFetchParser
     }
 
     /**
-     * A `BODY[`/`BINARY[` token whose closing `]` was split off by the
-     * tokenizer.
+     * A `BODY[`/`BINARY[`/`BINARY.SIZE[` token without its closing `]`.
      */
     private static function isUnterminatedSection(string $name): bool
     {
-        return (str_starts_with($name, 'BODY[') || str_starts_with($name, 'BINARY['))
-            && !str_contains($name, ']');
+        return preg_match('/^(?:BODY|BINARY(?:\.SIZE)?)\[[^]]*$/i', $name) === 1;
     }
 
     /**
