@@ -21,8 +21,7 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
- * Tests for clients that log in again after the connection was lost during
- * an earlier login.
+ * Tests for clients that connect more than once.
  */
 #[CoversNothing]
 class SocketReconnectTest extends TestCase
@@ -70,17 +69,41 @@ class SocketReconnectTest extends TestCase
         ];
     }
 
+    public function testPreauthenticatedConnection(): void
+    {
+        $socket = new Horde_Imap_Client_Socket([
+            'hostspec' => '127.0.0.1',
+            'password' => 'pass',
+            'port' => $this->startServer('LOGIN', 'PREAUTH'),
+            'username' => 'user',
+        ]);
+
+        $socket->login();
+        $this->assertTrue($socket->capability->query('IDLE'));
+
+        $socket->logout();
+        $socket->login();
+        $this->assertTrue($socket->capability->query('IDLE'));
+    }
+
     /**
      * @return int  The port of the server.
      */
-    private function startServer(string $lastCommand): int
+    private function startServer(string $lastCommand, string $greeting = 'OK'): int
     {
         if (PHP_SAPI !== 'cli') {
             $this->markTestSkipped('Runs a script with the PHP CLI.');
         }
 
         $this->server = proc_open(
-            [PHP_BINARY, '-d', 'display_errors=stderr', __DIR__ . '/../fixtures/login_server.php', $lastCommand],
+            [
+                PHP_BINARY,
+                '-d',
+                'display_errors=stderr',
+                __DIR__ . '/../fixtures/login_server.php',
+                $lastCommand,
+                $greeting,
+            ],
             [1 => ['pipe', 'w']],
             $pipes
         );
