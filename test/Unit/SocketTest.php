@@ -59,6 +59,40 @@ class SocketTest extends TestCase
         $this->assertSame([], $this->test_ob->getID());
     }
 
+    public function testRefusedLanguageAfterLogin()
+    {
+        $socket = new Socket([
+            'lang' => ['de'],
+            'password' => 'foo',
+            'username' => 'bar',
+        ]);
+        $connection = new Connection([
+            '* CAPABILITY IMAP4rev1 LANGUAGE',
+            '1 OK CAPABILITY completed.',
+            '2 OK [CAPABILITY IMAP4rev1 LANGUAGE] Logged in.',
+            '3 NO Unsupported language.',
+            '4 OK NOOP completed.',
+        ]);
+        $socket->setConnection($connection);
+        $socket->login();
+        $socket->noop();
+        $this->assertSame(
+            ['1 CAPABILITY', '2 LOGIN bar foo', '3 LANGUAGE de', '4 NOOP'],
+            $connection->written
+        );
+        $socket->logout();
+
+        // The client must not send LANGUAGE again if imapproxy reuses a connection.
+        $connection = new Connection([
+            '5 OK [XPROXYREUSE] Logged in.',
+            '6 OK NOOP completed.',
+        ]);
+        $socket->setConnection($connection);
+        $socket->login();
+        $socket->noop();
+        $this->assertSame(['5 LOGIN bar foo', '6 NOOP'], $connection->written);
+    }
+
     public function testSimpleThreadParse()
     {
         $data = '* THREAD (1)';
