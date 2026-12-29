@@ -18,6 +18,7 @@ use Generator;
 use Horde\Imap\Client\Exception\Pop3ProtocolException;
 use Horde\Socket\Client\ClientInterface;
 use Horde\Socket\Client\Exception\SocketException;
+use SensitiveParameter;
 
 /**
  * The POP3 line protocol (RFC 1939 §3, RFC 2449 §8) spoken over a
@@ -50,10 +51,15 @@ final class Pop3Connection
     /**
      * Send a command and append CRLF.
      *
-     * TODO: Should we check if CRLF is already present and avoid double-CRLF?
+     * @throws Pop3ProtocolException If the command contains a line break or
+     *                               a null character.
      */
-    public function sendLine(string $command): void
+    public function sendLine(#[SensitiveParameter] string $command): void
     {
+        if (strpbrk($command, "\r\n\0") !== false) {
+            throw new Pop3ProtocolException('Illegal CR, LF, or NUL character in POP3 command.');
+        }
+
         try {
             $this->client->write($command . "\r\n");
         } catch (SocketException $e) {
@@ -121,7 +127,7 @@ final class Pop3Connection
      *
      * @throws Pop3ProtocolException On `-ERR`.
      */
-    public function expectOkFor(string $command): Pop3StatusLine
+    public function expectOkFor(#[SensitiveParameter] string $command): Pop3StatusLine
     {
         $this->sendLine($command);
 
