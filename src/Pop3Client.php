@@ -520,12 +520,9 @@ final class Pop3Client implements MailboxProtocol
             }
         }
 
-        $this->connection->sendLine('USER ' . $credentials->authcid());
-        $this->connection->expectOk();
-        $this->connection->sendLine('PASS ' . $password);
-
         try {
-            $this->connection->expectOk();
+            $this->connection->expectOkFor('USER ' . $credentials->authcid());
+            $this->connection->expectOkFor('PASS ' . $password);
         } catch (Pop3ProtocolException $e) {
             throw new AuthenticationException($e->getMessage(), 0, $e);
         }
