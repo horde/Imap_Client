@@ -142,6 +142,17 @@ class Pop3ClientTest extends TestCase
         ], $socket->written);
     }
 
+    public function testLoginAfterInvalidAnswerToCapa(): void
+    {
+        $socket = new InMemoryPop3Socket(['+OK POP3 ready', 'ERR unknown command', '+OK', '+OK']);
+        $client = $this->client($socket, $this->credentials('alice', 'hunter2'));
+
+        $client->login();
+
+        self::assertSame(['CAPA', 'USER alice', 'PASS hunter2'], $socket->written);
+        self::assertTrue($socket->isConnected());
+    }
+
     public function testLoginUsesApopWhenTimestampPresentAndNoSaslOffered(): void
     {
         $socket = new InMemoryPop3Socket([
@@ -489,6 +500,19 @@ class Pop3ClientTest extends TestCase
         self::assertSame('uidl-b', $results['uidl-b']->getUid());
         self::assertSame(200, $results['uidl-b']->getSize());
         self::assertSame(2, $results['uidl-b']->getSeq());
+    }
+
+    public function testFetchOfUidsGoesOnAfterLogout(): void
+    {
+        $socket = new InMemoryPop3Socket(['+OK POP3 ready', '+OK', '1 uidl-a', '2 uidl-b', '.', '+OK Bye']);
+        $client = $this->client($socket);
+        $messages = $client->fetch('INBOX', new Pop3IdSet([1, 2], true), (new Pop3FetchQuery())->uid());
+        $messages->current();
+
+        $client->logout();
+        $messages->next();
+
+        self::assertSame('uidl-b', $messages->current()->getUid());
     }
 
     public function testFetchImapDateParsesDateHeaderViaTop(): void

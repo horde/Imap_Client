@@ -17,6 +17,7 @@ namespace Horde\Imap\Client;
 use Generator;
 use Horde\Imap\Client\Exception\Pop3ProtocolException;
 use Horde\Socket\Client\ClientInterface;
+use Horde\Socket\Client\Exception\SocketException;
 
 /**
  * The POP3 line protocol (RFC 1939 §3, RFC 2449 §8) spoken over a
@@ -53,7 +54,13 @@ final class Pop3Connection
      */
     public function sendLine(string $command): void
     {
-        $this->client->write($command . "\r\n");
+        try {
+            $this->client->write($command . "\r\n");
+        } catch (SocketException $e) {
+            // Pop3Client::login() only replaces a closed socket.
+            $this->client->close();
+            throw $e;
+        }
     }
 
     /**
@@ -67,10 +74,16 @@ final class Pop3Connection
      */
     public function readStatusLine(): Pop3StatusLine
     {
-        $raw = rtrim($this->client->gets(self::LINE_BUFFER), "\r\n");
+        $raw = $this->readLine();
         $parts = explode(' ', $raw, 2);
         $indicator = $parts[0];
         $text = $parts[1] ?? '';
+
+        if ($indicator === '*') {
+            // Stalwart 1.3 announces its shutdown with the IMAP response
+            // "* BYE". Pop3Client::login() only replaces a closed socket.
+            $this->client->close();
+        }
 
         $kind = match ($indicator) {
             '+OK' => Pop3ResponseKind::Ok,
@@ -125,13 +138,24 @@ final class Pop3Connection
     public function readMultiline(): Generator
     {
         while (true) {
-            $raw = rtrim($this->client->gets(self::LINE_BUFFER), "\r\n");
+            $raw = $this->readLine();
 
             if ($raw === '.') {
                 return;
             }
 
             yield str_starts_with($raw, '..') ? substr($raw, 1) : $raw;
+        }
+    }
+
+    private function readLine(): string
+    {
+        try {
+            return rtrim($this->client->gets(self::LINE_BUFFER), "\r\n");
+        } catch (SocketException $e) {
+            // A late answer would be read as the answer to the next command.
+            $this->client->close();
+            throw $e;
         }
     }
 }

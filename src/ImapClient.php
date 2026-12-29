@@ -37,6 +37,7 @@ use Horde\Socket\Client\Client as SocketClient;
 use Horde\Socket\Client\ClientInterface;
 use Horde\Socket\Client\ConnectionConfig as SocketConnectionConfig;
 use Horde\Socket\Client\Exception\ConnectionException as SocketConnectionException;
+use Horde\Socket\Client\Exception\SocketException;
 use Horde\Socket\Client\SecureMode as SocketSecureMode;
 use Psr\EventDispatcher\EventDispatcherInterface;
 
@@ -57,6 +58,9 @@ final class ImapClient implements ImapProtocol, ImapAclAware, ImapQuotaAware, Im
 {
     private ?ClientInterface $client;
 
+    /** Did the caller supply the socket? Then only the caller can replace it. */
+    private readonly bool $injected;
+
     private ?ImapConnection $connection = null;
 
     private ?ImapCommandTag $tags = null;
@@ -68,8 +72,6 @@ final class ImapClient implements ImapProtocol, ImapAclAware, ImapQuotaAware, Im
     private ?ImapCapability $capability = null;
 
     private bool $capabilityFetched = false;
-
-    private ?SaslAuthenticator $authenticator = null;
 
     private bool $loggedIn = false;
 
@@ -101,6 +103,7 @@ final class ImapClient implements ImapProtocol, ImapAclAware, ImapQuotaAware, Im
         private readonly ?ImapCacheStore $cache = null,
     ) {
         $this->client = $client;
+        $this->injected = $client !== null;
     }
 
     /**
@@ -147,11 +150,15 @@ final class ImapClient implements ImapProtocol, ImapAclAware, ImapQuotaAware, Im
 
     public function login(): void
     {
+        if ($this->client?->isConnected() === false) {
+            $this->reset();
+        }
+
         if ($this->loggedIn) {
             return;
         }
 
-        $this->connect();
+        $this->connect(reconnect: !$this->injected);
 
         if ($this->loggedIn) {
             // A PREAUTH greeting (RFC 3501 §7.1.4) already authenticated
@@ -212,24 +219,32 @@ final class ImapClient implements ImapProtocol, ImapAclAware, ImapQuotaAware, Im
 
         try {
             $this->interaction->send('LOGOUT');
-        } catch (ImapProtocolException|ServerResponseException) {
+        } catch (ImapProtocolException|ServerResponseException|SocketException) {
             // The server is going away regardless; nothing more to do.
         } finally {
             $this->cache?->flush();
-            $this->client?->close();
-            $this->connection = null;
-            $this->tags = null;
-            $this->interaction = null;
-            $this->negotiator = null;
-            $this->capability = null;
-            $this->capabilityFetched = false;
-            $this->loggedIn = false;
-            $this->languageNegotiated = false;
-            $this->selectedMailbox = null;
-            $this->selectedReadWrite = false;
-            $this->selectedUidValidity = 0;
-            $this->selectedHighestModSeq = 0;
+            $this->reset();
         }
+    }
+
+    /**
+     * Close the connection and forget its session.
+     */
+    private function reset(): void
+    {
+        $this->client?->close();
+        $this->connection = null;
+        $this->tags = null;
+        $this->interaction = null;
+        $this->negotiator = null;
+        $this->capability = null;
+        $this->capabilityFetched = false;
+        $this->loggedIn = false;
+        $this->languageNegotiated = false;
+        $this->selectedMailbox = null;
+        $this->selectedReadWrite = false;
+        $this->selectedUidValidity = 0;
+        $this->selectedHighestModSeq = 0;
     }
 
     public function noop(): void
@@ -2216,14 +2231,14 @@ final class ImapClient implements ImapProtocol, ImapAclAware, ImapQuotaAware, Im
         // connection.
         $channel = new ImapAuthChannel($this->connection, $this->tags);
 
-        $this->authenticator ??= new SaslAuthenticator(
+        $authenticator = new SaslAuthenticator(
             $this->config,
             $this->credentials,
             new SocketChannelBindingProvider($this->client),
             $this->dispatcher,
         );
 
-        $this->authenticator->authenticate(
+        $authenticator->authenticate(
             $channel,
             $authMechanisms,
             $this->client->isSecure(),
@@ -2249,13 +2264,17 @@ final class ImapClient implements ImapProtocol, ImapAclAware, ImapQuotaAware, Im
         }
     }
 
-    private function connect(): void
+    /**
+     * @param bool $reconnect  Replace a closed socket? Only for login(), because
+     *                         other commands would run without a login.
+     */
+    private function connect(bool $reconnect = false): void
     {
         if ($this->connection !== null) {
             return;
         }
 
-        if ($this->client === null) {
+        if ($this->client === null || ($reconnect && !$this->client->isConnected())) {
             try {
                 $this->client = new SocketClient(
                     new SocketConnectionConfig(
@@ -2277,6 +2296,7 @@ final class ImapClient implements ImapProtocol, ImapAclAware, ImapQuotaAware, Im
         $greeting = $connection->readResponse();
 
         if ($greeting->isBye() || !$greeting->isUntagged() || $greeting->status === null) {
+            $this->client->close();
             throw new ConnectionException(
                 'Unexpected server greeting: ' . ($greeting->text !== '' ? $greeting->text : '(none)')
             );
@@ -2318,6 +2338,7 @@ final class ImapClient implements ImapProtocol, ImapAclAware, ImapQuotaAware, Im
         $this->interaction->send('STARTTLS');
 
         if (!$this->client->startTls()) {
+            $this->client->close();
             throw new ConnectionException('Could not open secure connection to the IMAP server.');
         }
 

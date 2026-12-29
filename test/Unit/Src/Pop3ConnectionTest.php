@@ -17,6 +17,8 @@ namespace Horde\Imap\Client\Test\Unit\Src;
 use Horde\Imap\Client\Exception\Pop3ProtocolException;
 use Horde\Imap\Client\Pop3Connection;
 use Horde\Imap\Client\Pop3ResponseKind;
+use Horde\Socket\Client\ClientInterface;
+use Horde\Socket\Client\Exception\StreamException;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\TestCase;
 
@@ -31,6 +33,18 @@ class Pop3ConnectionTest extends TestCase
         $connection->sendLine('NOOP');
 
         self::assertSame(['NOOP'], $socket->written);
+    }
+
+    public function testFailedWriteClosesConnection(): void
+    {
+        $socket = $this->createMock(ClientInterface::class);
+        $socket->method('write')->willThrowException(new StreamException('Broken pipe'));
+        $socket->expects(self::once())->method('close');
+        $connection = new Pop3Connection($socket);
+
+        $this->expectException(StreamException::class);
+
+        $connection->sendLine('NOOP');
     }
 
     public function testReadStatusLineParsesOk(): void
@@ -86,6 +100,19 @@ class Pop3ConnectionTest extends TestCase
         $this->expectException(Pop3ProtocolException::class);
 
         $connection->readStatusLine();
+    }
+
+    public function testShutdownOfStalwartClosesConnection(): void
+    {
+        $socket = new InMemoryPop3Socket(['* BYE Server shutting down.']);
+        $connection = new Pop3Connection($socket);
+
+        try {
+            $connection->readStatusLine();
+            self::fail('An IMAP response is no POP3 status line.');
+        } catch (Pop3ProtocolException) {
+            self::assertFalse($socket->isConnected());
+        }
     }
 
     public function testExpectOkReturnsOkLine(): void

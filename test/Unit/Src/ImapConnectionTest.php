@@ -14,10 +14,13 @@ declare(strict_types=1);
 
 namespace Horde\Imap\Client\Test\Unit\Src;
 
+use Horde\Imap\Client\Exception\ImapProtocolException;
 use Horde\Imap\Client\Exception\ServerResponseException;
 use Horde\Imap\Client\ImapCommand;
 use Horde\Imap\Client\ImapConnection;
 use Horde\Imap\Client\ImapWireString;
+use Horde\Socket\Client\ClientInterface;
+use Horde\Socket\Client\Exception\StreamException;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\TestCase;
 
@@ -33,6 +36,48 @@ class ImapConnectionTest extends TestCase
 
         self::assertSame([], $untagged);
         self::assertSame(["A1 SELECT INBOX"], $socket->written);
+    }
+
+    public function testFailedWriteClosesConnection(): void
+    {
+        $socket = $this->createMock(ClientInterface::class);
+        $socket->method('write')->willThrowException(new StreamException('Broken pipe'));
+        $socket->expects(self::once())->method('close');
+        $connection = new ImapConnection($socket);
+
+        $this->expectException(StreamException::class);
+
+        $connection->sendCommand(new ImapCommand('A1', 'NOOP'));
+    }
+
+    public function testFailedLiteralWriteClosesConnection(): void
+    {
+        $socket = $this->createMock(ClientInterface::class);
+        $socket->method('write')->willReturnCallback(static function (string $data): void {
+            if ($data === "multi\r\nline") {
+                throw new StreamException('Broken pipe');
+            }
+        });
+        $socket->expects(self::once())->method('close');
+        $connection = new ImapConnection($socket);
+        $command = new ImapCommand('A1', 'LOGIN', [new ImapWireString("multi\r\nline")]);
+
+        $this->expectException(StreamException::class);
+
+        $connection->sendCommand($command, nonSynchronizingLiterals: true);
+    }
+
+    public function testBrokenResponseClosesConnection(): void
+    {
+        $socket = InMemoryImapSocket::fromParts(InMemoryImapSocket::line(''));
+        $connection = new ImapConnection($socket);
+
+        try {
+            $connection->readResponse();
+            self::fail('An empty line is no response.');
+        } catch (ImapProtocolException) {
+            self::assertFalse($socket->isConnected());
+        }
     }
 
     public function testSendCommandWithLiteralWaitsForContinuation(): void
