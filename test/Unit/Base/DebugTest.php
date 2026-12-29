@@ -114,6 +114,18 @@ class DebugTest extends TestCase
         $this->assertEquals('', $this->readStream($stream));
     }
 
+    public function testDroppedDebugClosesItsStream(): void
+    {
+        $before = get_resources('stream');
+        $debug = new Horde_Imap_Client_Base_Debug('php://memory');
+        $opened = array_keys(array_diff_key(get_resources('stream'), $before));
+
+        unset($debug);
+
+        $this->assertCount(1, $opened);
+        $this->assertSame([], array_intersect($opened, array_keys(get_resources('stream'))));
+    }
+
     public function testShutdownClosesStream(): void
     {
         [$debug, $stream] = $this->createDebug();

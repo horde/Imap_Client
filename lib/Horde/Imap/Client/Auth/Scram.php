@@ -25,6 +25,12 @@
 class Horde_Imap_Client_Auth_Scram
 {
     /**
+     * Highest number of iterations that is accepted from a server, to limit
+     * the computing time. OWASP recommends 1,400,000 for PBKDF2 with SHA-1.
+     */
+    public const MAX_ITERATIONS = 2000000;
+
+    /**
      * AuthMessage (RFC 5802 [3]).
      *
      * @var string
@@ -169,6 +175,10 @@ class Horde_Imap_Client_Auth_Scram
             switch ($attr) {
                 case 'i':
                     $this->_iterations = intval($aval);
+                    if (($this->_iterations < 1)
+                        || ($this->_iterations > self::MAX_ITERATIONS)) {
+                        return false;
+                    }
                     $i = true;
                     break;
 

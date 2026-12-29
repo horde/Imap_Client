@@ -33,11 +33,12 @@ use PHPUnit\Framework\TestCase;
 #[CoversClass(ImapClient::class)]
 class ImapClientTest extends TestCase
 {
-    private function config(?SaslPolicy $policy = null): ConnectionConfig
+    private function config(?SaslPolicy $policy = null, array $lang = []): ConnectionConfig
     {
         return new ConnectionConfig(
             hostspec: 'imap.example.test',
             saslPolicy: $policy ?? SaslPolicy::legacyCompatible(),
+            lang: $lang,
         );
     }
 
@@ -50,8 +51,9 @@ class ImapClientTest extends TestCase
         InMemoryImapSocket $socket,
         ?PasswordCredentials $credentials = null,
         ?SaslPolicy $policy = null,
+        array $lang = [],
     ): ImapClient {
-        return new ImapClient($this->config($policy), $credentials, null, $socket);
+        return new ImapClient($this->config($policy, $lang), $credentials, null, $socket);
     }
 
     private function socket(string ...$lines): InMemoryImapSocket
@@ -146,6 +148,32 @@ class ImapClientTest extends TestCase
         self::assertSame([
             'A1 LOGIN alice hunter2',
             'A2 CAPABILITY',
+        ], $socket->written);
+    }
+
+    public function testLoginNegotiatesConfiguredLanguageAfterAuthentication(): void
+    {
+        $socket = $this->socket(
+            '* OK [CAPABILITY IMAP4rev1 LANGUAGE] Server ready.',
+            'A1 OK Logged in.',
+            '* CAPABILITY IMAP4rev1 LANGUAGE',
+            'A2 OK CAPABILITY completed.',
+            '* LANGUAGE (de)',
+            'A3 OK LANGUAGE completed.',
+        );
+        $client = $this->client(
+            $socket,
+            $this->credentials(),
+            null,
+            ['de', 'en'],
+        );
+
+        $client->login();
+
+        self::assertSame([
+            'A1 LOGIN alice hunter2',
+            'A2 CAPABILITY',
+            'A3 LANGUAGE de en',
         ], $socket->written);
     }
 

@@ -28,6 +28,8 @@ use Horde\Sasl\Credentials\PasswordCredentials;
 use Horde\Sasl\Credentials\PlainSecret;
 use Horde\Sasl\Negotiation\SaslPolicy;
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\RequiresPhp;
 use PHPUnit\Framework\TestCase;
 use stdClass;
 
@@ -140,6 +142,82 @@ class Pop3ClientTest extends TestCase
             'USER alice',
             'PASS hunter2',
         ], $socket->written);
+    }
+
+    public function testLoginFailsForRefusedUserName(): void
+    {
+        $socket = new InMemoryPop3Socket([
+            '+OK POP3 ready',
+            '+OK',
+            'UIDL',
+            '.',
+            '-ERR [AUTH] Invalid user',
+        ]);
+        $client = $this->client($socket, $this->credentials('alice', 'hunter2'));
+
+        $this->expectException(AuthenticationException::class);
+
+        $client->login();
+    }
+
+    #[RequiresPhp('>= 8.2')]
+    public function testRefusedPasswordIsNotInStackTrace(): void
+    {
+        $socket = new InMemoryPop3Socket([
+            '+OK POP3 ready',
+            '+OK',
+            'UIDL',
+            '.',
+            '+OK',
+            '-ERR [AUTH] Authentication failed',
+        ]);
+        $client = $this->client($socket, $this->credentials('alice', 'hunter2'));
+        ini_set('zend.exception_ignore_args', '0');
+        ini_set('zend.exception_string_param_max_len', '15');
+
+        try {
+            $client->login();
+            self::fail('The server refused the login.');
+        } catch (AuthenticationException $e) {
+            self::assertStringNotContainsString('hunter2', (string) $e);
+        } finally {
+            ini_restore('zend.exception_ignore_args');
+            ini_restore('zend.exception_string_param_max_len');
+        }
+    }
+
+    /**
+     * @param list<string> $written
+     */
+    #[DataProvider('lineBreakProvider')]
+    public function testLoginFailsForLineBreakInCredentials(string $user, string $password, array $written): void
+    {
+        $socket = new InMemoryPop3Socket([
+            '+OK POP3 ready',
+            '+OK',
+            'UIDL',
+            '.',
+            '+OK',
+        ]);
+        $client = $this->client($socket, $this->credentials($user, $password));
+
+        try {
+            $client->login();
+            self::fail('login() must reject the credentials.');
+        } catch (AuthenticationException) {
+            self::assertSame($written, $socket->written);
+        }
+    }
+
+    /**
+     * @return array<string, array{string, string, list<string>}>
+     */
+    public static function lineBreakProvider(): array
+    {
+        return [
+            'user name' => ["alice\n", 'hunter2', ['CAPA']],
+            'password' => ['alice', "hunter2\n", ['CAPA', 'USER alice']],
+        ];
     }
 
     public function testLoginUsesApopWhenTimestampPresentAndNoSaslOffered(): void
