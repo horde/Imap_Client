@@ -61,4 +61,39 @@ class ConnectionConfigTest extends TestCase
 
         $this->assertNull($cfg->saslPolicy);
     }
+
+    public function testAsciiHostnamesAndIpLiteralsArePassedThrough(): void
+    {
+        $this->assertSame(
+            'MAIL.example.',
+            (new ConnectionConfig(hostspec: 'MAIL.example.'))->socketHost(),
+        );
+        $this->assertSame(
+            '[2001:db8::1]',
+            (new ConnectionConfig(hostspec: '[2001:db8::1]'))->socketHost(),
+        );
+    }
+
+    public function testUnicodeHostnameIsNormalizedForDns(): void
+    {
+        if (!method_exists(\Horde\Idna\Idna::create(), 'normalizeForDns')) {
+            $this->markTestSkipped('The installed horde/idna version lacks strict DNS normalization.');
+        }
+
+        $this->assertSame(
+            'xn--mnich-kva.example',
+            (new ConnectionConfig(hostspec: 'münich.example'))->socketHost(),
+        );
+        $this->assertSame(
+            'xn--mnich-kva.example.',
+            (new ConnectionConfig(hostspec: 'münich.example.'))->socketHost(),
+        );
+    }
+
+    public function testInvalidUnicodeHostnameFailsExplicitly(): void
+    {
+        $this->expectException(\Horde\Imap\Client\Exception\ConnectionException::class);
+
+        (new ConnectionConfig(hostspec: "münich..\xff"))->socketHost();
+    }
 }

@@ -9,6 +9,8 @@ use Horde\Imap\Client\ConnectionConfig;
 use Horde\Imap\Client\Event\AuthenticationFailed;
 use Horde\Imap\Client\Event\AuthenticationSucceeded;
 use Horde\Imap\Client\Exception\AuthenticationException;
+use Horde\Sasl\ChannelBinding\ChannelBindingProvider;
+use Horde\Sasl\ChannelBinding\ChannelBindingType;
 use Horde\Sasl\Credentials\AnonymousCredentials;
 use Horde\Sasl\Credentials\ExternalCredentials;
 use Horde\Sasl\Credentials\PasswordCredentials;
@@ -112,6 +114,90 @@ class SaslAuthenticatorTest extends TestCase
         $this->assertSame('', $channel->sentResponses[1]);
         $this->assertFalse($channel->cancelled);
         $this->assertInstanceOf(AuthenticationSucceeded::class, $events[0]);
+    }
+
+    public function testDraftScramVariantsAreOptInAndVerifyServerSignatures(): void
+    {
+        $drafts = array_map(
+            static fn(string $value): ?MechanismName => MechanismName::tryFrom($value),
+            [
+                'SCRAM-SHA-512',
+                'SCRAM-SHA-512-PLUS',
+                'SCRAM-SHA-224',
+                'SCRAM-SHA-224-PLUS',
+                'SCRAM-SHA-384',
+                'SCRAM-SHA-384-PLUS',
+                'SCRAM-SHA3-512',
+                'SCRAM-SHA3-512-PLUS',
+            ],
+        );
+        if (in_array(null, $drafts, true)) {
+            $this->markTestSkipped('The installed horde/sasl version lacks the draft SCRAM mechanisms.');
+        }
+
+        $credentials = $this->credentials();
+        $binding = $this->channelBindingProvider();
+
+        foreach ($drafts as $mechanismName) {
+            assert($mechanismName instanceof MechanismName);
+            $mechanismBinding = $mechanismName->usesChannelBinding() ? $binding : null;
+            $server = new ScramServerMechanism(
+                $mechanismName,
+                new InMemoryScramCredentialLookup([
+                    'alice' => [
+                        'password' => 'password123',
+                        'salt' => random_bytes(16),
+                        'iterations' => 4096,
+                    ],
+                ]),
+                $mechanismBinding,
+            );
+            $channel = new FakeServerChannel($server);
+            $config = new ConnectionConfig(
+                saslPolicy: SaslPolicy::legacyCompatible(),
+                includeDraftSaslMechanisms: true,
+            );
+            $auth = new SaslAuthenticator(
+                $config,
+                $credentials,
+                $binding,
+            );
+
+            $auth->authenticate(
+                $channel,
+                [$mechanismName->value],
+                tlsActive: true,
+            );
+
+            $this->assertSame($mechanismName->value, $channel->sentMechanismName);
+            $this->assertSame('', $channel->sentResponses[1] ?? null);
+            $this->assertFalse($channel->cancelled);
+        }
+    }
+
+    public function testDraftScramMechanismsAreUnavailableByDefault(): void
+    {
+        $mechanismName = MechanismName::ScramSha512;
+        $server = new ScramServerMechanism(
+            $mechanismName,
+            new InMemoryScramCredentialLookup([
+                'alice' => [
+                    'password' => 'password123',
+                    'salt' => random_bytes(16),
+                    'iterations' => 4096,
+                ],
+            ]),
+        );
+        $channel = new FakeServerChannel($server);
+        $auth = new SaslAuthenticator($this->config(), $this->credentials());
+
+        $this->expectException(AuthenticationException::class);
+
+        $auth->authenticate(
+            $channel,
+            [$mechanismName->value],
+            tlsActive: true,
+        );
     }
 
     public function testScramWrongPasswordIsRejectedByServerAsTaggedFailure(): void
@@ -532,6 +618,21 @@ class SaslAuthenticatorTest extends TestCase
                 $this->events[] = $event;
 
                 return $event;
+            }
+        };
+    }
+
+    private function channelBindingProvider(): ChannelBindingProvider
+    {
+        return new class implements ChannelBindingProvider {
+            public function available(): array
+            {
+                return [ChannelBindingType::TlsServerEndPoint];
+            }
+
+            public function bindingData(ChannelBindingType $type): string
+            {
+                return 'test-channel-binding';
             }
         };
     }
