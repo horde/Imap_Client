@@ -22,13 +22,14 @@ state:
   api: alpha
 license:
   identifier: LGPL-2.1-only
-  uri: http://www.horde.org/licenses/lgpl21
+  uri: https://www.horde.org/licenses/lgpl21
 dependencies:
   required:
     php: ^8.1
     composer:
       horde/eventdispatcher: ^1
       horde/exception: ^3
+      horde/idna: ^2
       horde/mail: ^3
       horde/mime: ^3.1.1
       horde/sasl: ^1
