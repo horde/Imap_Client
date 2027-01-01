@@ -2255,10 +2255,11 @@ final class ImapClient implements ImapProtocol, ImapAclAware, ImapQuotaAware, Im
         // connection.
         $channel = new ImapAuthChannel($this->connection, $this->tags);
 
+        $binding = new SocketChannelBindingProvider($this->client);
         $authenticator = new SaslAuthenticator(
             $this->config,
             $this->credentials,
-            new SocketChannelBindingProvider($this->client),
+            $binding,
             $this->dispatcher,
         );
 
@@ -2302,7 +2303,7 @@ final class ImapClient implements ImapProtocol, ImapAclAware, ImapQuotaAware, Im
             try {
                 $this->client = new SocketClient(
                     new SocketConnectionConfig(
-                        host: $this->config->hostspec,
+                        host: $this->config->socketHost(),
                         port: $this->config->port ?? $this->defaultPort(),
                         secure: SocketSecureMode::from($this->config->secure->value),
                         connectTimeout: $this->config->timeout,

@@ -14,6 +14,8 @@ declare(strict_types=1);
 
 namespace Horde\Imap\Client;
 
+use Horde\Idna\Idna;
+use Horde\Idna\RootDotPolicy;
 use Horde\Sasl\Negotiation\SaslPolicy;
 
 /**
@@ -26,18 +28,12 @@ use Horde\Sasl\Negotiation\SaslPolicy;
  * When $port is null the implementation picks the conventional default
  * (993 for SSL, 143 for plain/TLS IMAP or 995/110 for POP3).
  *
- * Credentials are intentionally *not* part of this DTO.
- * They have a different lifecycle and may need refreshing independent of connection
- * parameters, e.g. OAuth token expiry or re-authentication after an
- * IDLE drop. Thus they are supplied separately to the auth adapter either at
- * construction or via a dedicated `authenticate()` call. See
- * Horde\Sasl\Credentials.
+ * Credentials are intentionally split from configuration DTO.
+ * @see Horde\Sasl\Credentials.
  *
- * $saslPolicy governs which SASL mechanisms are acceptable for this
- * connection. Defaults to SaslPolicy::secureDefaults(), which denies
- * plaintext/weak mechanisms without TLS. Legacy servers that only
- * offer PLAIN/LOGIN without TLS or only CRAM-MD5/DIGEST-MD5 require
- * relaxing this via SaslPolicy::legacyCompatible() or a custom
+ * $saslPolicy configures which SASL mechanisms are acceptable for this
+ * connection. Defaults to SaslPolicy::secureDefaults()
+ * Legacy servers may require SaslPolicy::legacyCompatible() or a custom
  * policy. The caller opts in explicitly.
  *
  * @author    Michael Slusarz <slusarz@horde.org>
@@ -58,5 +54,46 @@ final class ConnectionConfig
         public readonly ?array $id = null,
         public readonly array $lang = [],
         public readonly ?SaslPolicy $saslPolicy = null,
+        public readonly bool $includeDraftSaslMechanisms = false,
     ) {}
+
+    /**
+     * Return the ASCII hostname used by the socket transport.
+     *
+     * ASCII hostnames and IP literals are passed through unchanged. Unicode
+     * DNS names are validated and converted to their A-label form.
+     *
+     * @throws Exception\ConnectionException If IDNA validation or conversion
+     *                                        fails.
+     */
+    public function socketHost(): string
+    {
+        if (preg_match('/[^\x00-\x7F]/', $this->hostspec) !== 1) {
+            return $this->hostspec;
+        }
+
+        $idna = Idna::create();
+        if (!method_exists($idna, 'normalizeForDns')) {
+            throw new Exception\ConnectionException(
+                'The installed horde/idna version does not support strict DNS normalization.',
+            );
+        }
+
+        $result = $idna->normalizeForDns(
+            $this->hostspec,
+            RootDotPolicy::Accept,
+        );
+        $ascii = $result->ascii();
+
+        if (!$result->isValid() || $ascii === null) {
+            $diagnostic = $result->diagnostics()[0] ?? null;
+            $reason = $diagnostic?->message ?? 'IDNA validation is unavailable.';
+
+            throw new Exception\ConnectionException(
+                'Invalid internationalized server hostname: ' . $reason,
+            );
+        }
+
+        return $ascii;
+    }
 }
